@@ -2,6 +2,16 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+const API_URL = 'http://127.0.0.1:8000'
+
+function getPhotoUrl(photoUrl) {
+  if (!photoUrl) return null
+
+  return photoUrl.startsWith('http')
+    ? photoUrl
+    : `${API_URL}${photoUrl}`
+}
+
 function AdminDashboard() {
   const navigate = useNavigate()
 
@@ -40,7 +50,7 @@ function AdminDashboard() {
         }
 
         const adminResponse = await fetch(
-          'http://127.0.0.1:8000/api/admin/me',
+          `${API_URL}/api/admin/me`,
           { headers }
         )
 
@@ -51,7 +61,7 @@ function AdminDashboard() {
         setAdmin(await adminResponse.json())
 
         const reportsResponse = await fetch(
-          'http://127.0.0.1:8000/api/reports',
+          `${API_URL}/api/reports`,
           { headers }
         )
 
@@ -68,7 +78,7 @@ function AdminDashboard() {
         )
 
         const departmentsResponse = await fetch(
-          'http://127.0.0.1:8000/api/admin/departments',
+          `${API_URL}/api/admin/departments`,
           { headers }
         )
 
@@ -122,7 +132,7 @@ function AdminDashboard() {
 
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/api/reports/${reportId}`,
+        `${API_URL}/api/reports/${reportId}`,
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -163,7 +173,7 @@ function AdminDashboard() {
 
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/api/admin/reports/${reportId}/status`,
+        `${API_URL}/api/admin/reports/${reportId}/status`,
         {
           method: 'PATCH',
           headers: {
@@ -224,7 +234,7 @@ function AdminDashboard() {
 
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/api/admin/reports/${reportId}/department`,
+        `${API_URL}/api/admin/reports/${reportId}/department`,
         {
           method: 'PATCH',
           headers: {
@@ -340,7 +350,6 @@ function AdminDashboard() {
 
   return (
     <div className="admin-dashboard">
-
       <aside className="admin-sidebar">
         <div className="admin-brand">
           <div className="admin-brand-icon">N</div>
@@ -386,7 +395,6 @@ function AdminDashboard() {
       </aside>
 
       <div className="admin-main">
-
         <header className="admin-header">
           <div>
             <span className="admin-breadcrumb">
@@ -404,7 +412,6 @@ function AdminDashboard() {
         </header>
 
         <main className="admin-content">
-
           <section className="admin-welcome">
             <h2>
               {activePage === 'Overview'
@@ -477,6 +484,7 @@ function AdminDashboard() {
                 <option value="Low">Low</option>
                 <option value="Medium">Medium</option>
                 <option value="High">High</option>
+                <option value="Critical">Critical</option>
               </select>
 
               <button
@@ -513,6 +521,7 @@ function AdminDashboard() {
                       <th>Area</th>
                       <th>Severity</th>
                       <th>Department</th>
+                      <th>Photo</th>
                       <th>Status</th>
                       <th>Update Status</th>
                       <th>Details</th>
@@ -529,6 +538,31 @@ function AdminDashboard() {
                         <td>
                           {report.department_name || 'Unassigned'}
                         </td>
+
+                        <td>
+                          {report.photo_url ? (
+                            <a
+                              href={getPhotoUrl(report.photo_url)}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <img
+                                src={getPhotoUrl(report.photo_url)}
+                                alt={`Report ${report.id}`}
+                                loading="lazy"
+                                style={{
+                                  width: '65px',
+                                  height: '55px',
+                                  objectFit: 'cover',
+                                  borderRadius: '8px',
+                                }}
+                              />
+                            </a>
+                          ) : (
+                            <span>No photo</span>
+                          )}
+                        </td>
+
                         <td>{report.status}</td>
 
                         <td>
@@ -568,7 +602,6 @@ function AdminDashboard() {
               </div>
             )}
           </section>
-
         </main>
       </div>
 
@@ -623,6 +656,41 @@ function AdminDashboard() {
                 <div className="admin-details-id">
                   Report #{selectedReport.id}
                 </div>
+
+                {/* Uploaded report photo */}
+                {selectedReport.photo_url && (
+                  <div
+                    className="admin-detail-item"
+                    style={{ marginBottom: '20px' }}
+                  >
+                    <span>Uploaded Complaint Photo</span>
+
+                    <img
+                      src={getPhotoUrl(selectedReport.photo_url)}
+                      alt={`Evidence for report ${selectedReport.id}`}
+                      style={{
+                        display: 'block',
+                        width: '100%',
+                        maxHeight: '320px',
+                        objectFit: 'contain',
+                        borderRadius: '12px',
+                        marginTop: '12px',
+                      }}
+                    />
+
+                    <a
+                      href={getPhotoUrl(selectedReport.photo_url)}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{
+                        display: 'inline-block',
+                        marginTop: '10px',
+                      }}
+                    >
+                      Open original photo ↗
+                    </a>
+                  </div>
+                )}
 
                 {/* Department assignment */}
                 <div
@@ -763,7 +831,6 @@ function AdminDashboard() {
           </div>
         </div>
       )}
-
     </div>
   )
 }

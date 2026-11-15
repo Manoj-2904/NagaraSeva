@@ -71,6 +71,10 @@ function Home() {
             {darkMode ? '☀️ Light' : '🌙 Dark'}
           </button>
 
+          <Link className="login-button" to="/admin/login">
+            Admin Login
+          </Link>
+
           <Link className="login-button" to="/login">
             Log in
           </Link>

@@ -18,6 +18,14 @@ function formatDate(value) {
       })
 }
 
+function getPhotoUrl(photoUrl) {
+  if (!photoUrl) return null
+
+  return photoUrl.startsWith('http')
+    ? photoUrl
+    : `${API_URL}${photoUrl}`
+}
+
 function MyReports() {
   const [darkMode] = useState(
     () => localStorage.getItem('nagarSeva-theme') === 'dark'
@@ -36,7 +44,6 @@ function MyReports() {
     setError('')
 
     try {
-      // Read the persistent citizen token.
       let token = localStorage.getItem('nagarSevaCitizenToken')
 
       // Migrate an older session token if one exists.
@@ -338,6 +345,35 @@ function MyReports() {
                       {report.description}
                     </p>
 
+                    {report.photo_url && (
+                      <div style={{ margin: '16px 0' }}>
+                        <img
+                          src={getPhotoUrl(report.photo_url)}
+                          alt={`Photo attached to report ${report.id}`}
+                          loading="lazy"
+                          style={{
+                            display: 'block',
+                            width: '100%',
+                            maxWidth: '420px',
+                            maxHeight: '240px',
+                            objectFit: 'cover',
+                            borderRadius: '12px',
+                          }}
+                        />
+                        <a
+                          href={getPhotoUrl(report.photo_url)}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{
+                            display: 'inline-block',
+                            marginTop: '8px',
+                          }}
+                        >
+                          View full photo ↗
+                        </a>
+                      </div>
+                    )}
+
                     <div className="report-list-location">
                       <span>📌</span>
                       <span>
@@ -405,7 +441,9 @@ function MyReports() {
                 <span className="report-number">
                   REPORT #{selectedReport.id}
                 </span>
-                <h2 id="report-detail-title">{selectedReport.category}</h2>
+                <h2 id="report-detail-title">
+                  {selectedReport.category}
+                </h2>
               </div>
 
               <button
@@ -427,19 +465,47 @@ function MyReports() {
               </span>
             </div>
 
+            {selectedReport.photo_url && (
+              <div style={{ margin: '20px 0' }}>
+                <h3>Attached photo</h3>
+                <img
+                  src={getPhotoUrl(selectedReport.photo_url)}
+                  alt={`Photo attached to report ${selectedReport.id}`}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    maxHeight: '360px',
+                    objectFit: 'contain',
+                    borderRadius: '12px',
+                    marginTop: '10px',
+                  }}
+                />
+                <a
+                  href={getPhotoUrl(selectedReport.photo_url)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open original photo ↗
+                </a>
+              </div>
+            )}
+
             <dl className="report-detail-list">
               <div>
                 <dt>Locality / Area</dt>
                 <dd>{selectedReport.area || 'Not provided'}</dd>
               </div>
+
               <div>
                 <dt>Street or landmark</dt>
                 <dd>{selectedReport.address || 'Not provided'}</dd>
               </div>
+
               <div>
                 <dt>Description</dt>
                 <dd>{selectedReport.description || 'Not provided'}</dd>
               </div>
+
               <div>
                 <dt>Submitted on</dt>
                 <dd>{formatDate(selectedReport.created_at)}</dd>

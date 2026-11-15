@@ -714,6 +714,7 @@ def create_report(
 # --------------------------------------------------
 
 @app.get("/api/reports")
+@app.get("/api/reports")
 def get_reports(
     current_admin: str = Depends(get_current_admin),
 ):
@@ -721,11 +722,13 @@ def get_reports(
         with get_db_connection() as connection:
             rows = connection.execute(
                 """
-                SELECT r.id, r.user_id, r.category, r.severity, r.area, r.address,
-                       r.description, r.status, r.created_at,
-                       r.department_id, d.name
+                SELECT r.id, r.user_id, r.category, r.severity,
+                       r.area, r.address, r.description, r.status,
+                       r.created_at, r.department_id, d.name,
+                       r.photo_path
                 FROM public.civic_reports AS r
-                LEFT JOIN public.departments AS d ON d.id = r.department_id
+                LEFT JOIN public.departments AS d
+                    ON d.id = r.department_id
                 ORDER BY r.created_at DESC, r.id DESC
                 """
             ).fetchall()
@@ -745,6 +748,9 @@ def get_reports(
                     "created_at": row[8].isoformat(),
                     "department_id": row[9],
                     "department_name": row[10],
+                    "photo_url": (
+                        f"/uploads/{row[11]}" if row[11] else None
+                    ),
                 }
                 for row in rows
             ],
@@ -759,10 +765,12 @@ def get_reports(
             detail="Could not retrieve civic reports.",
         )
 
+
 # --------------------------------------------------
 # GET CITIZEN'S OWN REPORTS
 # --------------------------------------------------
 
+@app.get("/api/citizen/reports")
 @app.get("/api/citizen/reports")
 def get_my_reports(
     current_citizen: dict = Depends(get_current_citizen),
@@ -773,9 +781,10 @@ def get_my_reports(
                 """
                 SELECT r.id, r.category, r.severity, r.area, r.address,
                        r.description, r.status, r.created_at,
-                       r.department_id, d.name
+                       r.department_id, d.name, r.photo_path
                 FROM public.civic_reports AS r
-                LEFT JOIN public.departments AS d ON d.id = r.department_id
+                LEFT JOIN public.departments AS d
+                    ON d.id = r.department_id
                 WHERE r.user_id = %s
                 ORDER BY r.created_at DESC, r.id DESC
                 """,
@@ -796,6 +805,9 @@ def get_my_reports(
                     "created_at": row[7].isoformat(),
                     "department_id": row[8],
                     "department_name": row[9],
+                    "photo_url": (
+                        f"/uploads/{row[10]}" if row[10] else None
+                    ),
                 }
                 for row in rows
             ],
@@ -815,6 +827,7 @@ def get_my_reports(
 # --------------------------------------------------
 
 @app.get("/api/reports/{report_id}")
+@app.get("/api/reports/{report_id}")
 def get_report_by_id(
     report_id: int,
     current_admin: str = Depends(get_current_admin),
@@ -823,11 +836,13 @@ def get_report_by_id(
         with get_db_connection() as connection:
             row = connection.execute(
                 """
-                SELECT r.id, r.user_id, r.category, r.severity, r.area, r.address,
-                       r.description, r.status, r.created_at,
-                       r.department_id, d.name
+                SELECT r.id, r.user_id, r.category, r.severity,
+                       r.area, r.address, r.description, r.status,
+                       r.created_at, r.department_id, d.name,
+                       r.photo_path
                 FROM public.civic_reports AS r
-                LEFT JOIN public.departments AS d ON d.id = r.department_id
+                LEFT JOIN public.departments AS d
+                    ON d.id = r.department_id
                 WHERE r.id = %s
                 """,
                 (report_id,),
@@ -852,6 +867,9 @@ def get_report_by_id(
                 "created_at": row[8].isoformat(),
                 "department_id": row[9],
                 "department_name": row[10],
+                "photo_url": (
+                    f"/uploads/{row[11]}" if row[11] else None
+                ),
             }
         }
 

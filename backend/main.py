@@ -7,7 +7,10 @@ from datetime import datetime, timedelta, timezone
 import jwt
 import psycopg
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
+from uuid import uuid4
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
@@ -18,6 +21,8 @@ from pwdlib import PasswordHash
 # --------------------------------------------------
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_DIR = Path(BASE_DIR) / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 ENV_FILE = os.path.join(BASE_DIR, ".env")
 
 load_dotenv(ENV_FILE, override=True)
@@ -28,7 +33,13 @@ JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "60"))
 
 JWT_ALGORITHM = "HS256"
+MAX_PHOTO_SIZE = 5 * 1024 * 1024
 
+ALLOWED_PHOTO_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
 password_hash = PasswordHash.recommended()
 bearer_scheme = HTTPBearer()
 
@@ -83,7 +94,11 @@ app = FastAPI(
     version="1.6.0",
     lifespan=lifespan,
 )
-
+app.mount(
+    "/uploads",
+    StaticFiles(directory=UPLOAD_DIR),
+    name="uploads",
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -552,27 +567,108 @@ def validate_report(report: CivicReport):
 # --------------------------------------------------
 
 @app.post("/api/reports", status_code=201)
+@app.post("/api/reports", status_code=201)
 def create_report(
-    report: CivicReport,
+    category: str = Form(...),
+    severity: str = Form(...),
+    area: str = Form(...),
+    address: str = Form(""),
+    description: str = Form(...),
+    photo: UploadFile | None = File(None),
     current_citizen: dict = Depends(get_current_citizen),
 ):
+    saved_photo_path = None
+
     try:
+        # Validate report details
+        try:
+            report = CivicReport(
+                category=category.strip(),
+                severity=severity.strip(),
+                area=area.strip(),
+                address=address.strip(),
+                description=description.strip(),
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail="Please enter valid report details.",
+            )
+
+        photo_filename = None
+
+        # Validate and save uploaded photo
+        if photo and photo.filename:
+            extension = ALLOWED_PHOTO_TYPES.get(photo.content_type)
+
+            if not extension:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only JPG, PNG and WebP images are allowed.",
+                )
+
+            image_data = photo.file.read(MAX_PHOTO_SIZE + 1)
+
+            if not image_data:
+                raise HTTPException(
+                    status_code=400,
+                    detail="The uploaded photo is empty.",
+                )
+
+            if len(image_data) > MAX_PHOTO_SIZE:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Photo size must not exceed 5 MB.",
+                )
+
+            valid_signature = (
+                (
+                    extension == ".jpg"
+                    and image_data.startswith(b"\xff\xd8\xff")
+                )
+                or (
+                    extension == ".png"
+                    and image_data.startswith(b"\x89PNG\r\n\x1a\n")
+                )
+                or (
+                    extension == ".webp"
+                    and image_data[:4] == b"RIFF"
+                    and image_data[8:12] == b"WEBP"
+                )
+            )
+
+            if not valid_signature:
+                raise HTTPException(
+                    status_code=400,
+                    detail="The uploaded file is not a valid image.",
+                )
+
+            photo_filename = f"{uuid4().hex}{extension}"
+            saved_photo_path = UPLOAD_DIR / photo_filename
+            saved_photo_path.write_bytes(image_data)
+
+        # Save report details in PostgreSQL
         with get_db_connection() as connection:
             row = connection.execute(
                 """
-                INSERT INTO civic_reports
-                    (user_id, category, severity, area, address, description)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                RETURNING id, user_id, category, severity, area, address,
-                          description, status, created_at
+                INSERT INTO public.civic_reports
+                    (
+                        user_id, category, severity, area,
+                        address, description, photo_path
+                    )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING id, user_id, category, severity, area,
+                          address, description, status, created_at,
+                          photo_path
                 """,
                 (
                     current_citizen["id"],
                     report.category,
                     report.severity,
-                    report.area.strip(),
-                    report.address.strip(),
-                    report.description.strip(),
+                    report.area,
+                    report.address,
+                    report.description,
+                    photo_filename,
                 ),
             ).fetchone()
 
@@ -589,17 +685,29 @@ def create_report(
                 "description": row[6],
                 "status": row[7],
                 "created_at": row[8].isoformat(),
+                "photo_url": (
+                    f"/uploads/{row[9]}" if row[9] else None
+                ),
             },
         }
 
     except HTTPException:
+        if saved_photo_path and saved_photo_path.exists():
+            saved_photo_path.unlink()
         raise
 
     except psycopg.Error:
+        if saved_photo_path and saved_photo_path.exists():
+            saved_photo_path.unlink()
+
         raise HTTPException(
             status_code=500,
             detail="The report could not be saved. Please try again.",
         )
+
+    finally:
+        if photo:
+            photo.file.close()
 
 # --------------------------------------------------
 # GET ALL REPORTS - ADMIN ONLY

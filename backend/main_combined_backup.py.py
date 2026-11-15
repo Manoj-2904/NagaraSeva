@@ -1,0 +1,1129 @@
+import os
+import re
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+import jwt
+import psycopg
+from dotenv import load_dotenv
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Depends,
+    UploadFile,
+    File,
+    Form,
+)
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel, Field
+from pwdlib import PasswordHash
+
+
+# --------------------------------------------------
+# ENVIRONMENT CONFIGURATION
+# --------------------------------------------------
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+UPLOAD_DIR = Path(BASE_DIR) / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+ENV_FILE = os.path.join(BASE_DIR, ".env")
+
+load_dotenv(ENV_FILE, override=True)
+
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
+JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "60"))
+
+JWT_ALGORITHM = "HS256"
+
+MAX_PHOTO_SIZE = 5 * 1024 * 1024
+
+ALLOWED_PHOTO_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
+
+password_hash = PasswordHash.recommended()
+bearer_scheme = HTTPBearer()
+
+
+# --------------------------------------------------
+# DATABASE CONNECTION
+# --------------------------------------------------
+
+def get_db_connection():
+    try:
+        return psycopg.connect(
+            host=os.getenv("DB_HOST", "localhost"),
+            port=int(os.getenv("DB_PORT", "5432")),
+            dbname=os.getenv("DB_NAME", "nagar_seva"),
+            user=os.getenv("DB_USER", "postgres"),
+            password=os.getenv("DB_PASSWORD", ""),
+            connect_timeout=5,
+        )
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=503,
+            detail="Database connection failed. Check backend .env settings.",
+        )
+
+
+# --------------------------------------------------
+# APPLICATION LIFESPAN
+# --------------------------------------------------
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if not ADMIN_USERNAME or not ADMIN_PASSWORD or not JWT_SECRET_KEY:
+        raise RuntimeError(
+            "Set ADMIN_USERNAME, ADMIN_PASSWORD and JWT_SECRET_KEY in backend/.env"
+        )
+
+    if len(JWT_SECRET_KEY) < 32:
+        raise RuntimeError(
+            "JWT_SECRET_KEY must contain at least 32 characters."
+        )
+
+    with get_db_connection() as connection:
+        connection.execute("SELECT 1")
+
+    yield
+
+
+# --------------------------------------------------
+# FASTAPI APPLICATION
+# --------------------------------------------------
+
+app = FastAPI(
+    title="NagarSeva API",
+    description="Civic Issue Intelligence and Resolution Platform",
+    version="1.7.0",
+    lifespan=lifespan,
+)
+
+app.mount(
+    "/uploads",
+    StaticFiles(directory=UPLOAD_DIR),
+    name="uploads",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# --------------------------------------------------
+# REQUEST MODELS
+# --------------------------------------------------
+
+class CivicReport(BaseModel):
+    category: str = Field(min_length=1, max_length=100)
+    severity: str = Field(pattern="^(Low|Medium|High|Critical)$")
+    area: str = Field(min_length=1, max_length=150)
+    address: str = Field(default="", max_length=250)
+    description: str = Field(min_length=10, max_length=1000)
+
+
+class AdminLogin(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class CitizenRegistration(BaseModel):
+    full_name: str = Field(min_length=2, max_length=150)
+    email: str = Field(min_length=5, max_length=254)
+    mobile: str = Field(min_length=7, max_length=20)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class CitizenLogin(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class ReportStatusUpdate(BaseModel):
+    status: str = Field(
+        pattern="^(Submitted|In Progress|Resolved)$"
+    )
+
+
+class DepartmentAssignment(BaseModel):
+    department_id: int = Field(gt=0)
+
+
+# --------------------------------------------------
+# JWT TOKEN GENERATION
+# --------------------------------------------------
+
+def create_access_token(username: str):
+    expires_at = datetime.now(timezone.utc) + timedelta(
+        minutes=JWT_EXPIRE_MINUTES
+    )
+
+    payload = {
+        "sub": username,
+        "exp": expires_at,
+    }
+
+    return jwt.encode(
+        payload,
+        JWT_SECRET_KEY,
+        algorithm=JWT_ALGORITHM,
+    )
+
+
+def create_citizen_access_token(user_id: int, role: str):
+    expires_at = datetime.now(timezone.utc) + timedelta(
+        minutes=JWT_EXPIRE_MINUTES
+    )
+
+    payload = {
+        "sub": str(user_id),
+        "role": role,
+        "exp": expires_at,
+    }
+
+    return jwt.encode(
+        payload,
+        JWT_SECRET_KEY,
+        algorithm=JWT_ALGORITHM,
+    )
+
+
+# --------------------------------------------------
+# JWT TOKEN VERIFICATION - ADMIN
+# --------------------------------------------------
+
+def get_current_admin(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)
+):
+    credentials_error = HTTPException(
+        status_code=401,
+        detail="Invalid or expired admin token.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            JWT_SECRET_KEY,
+            algorithms=[JWT_ALGORITHM],
+        )
+
+        username = payload.get("sub")
+
+        if username != ADMIN_USERNAME:
+            raise credentials_error
+
+        return username
+
+    except jwt.InvalidTokenError:
+        raise credentials_error
+
+
+# --------------------------------------------------
+# JWT TOKEN VERIFICATION - CITIZEN
+# --------------------------------------------------
+
+def get_current_citizen(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)
+):
+    credentials_error = HTTPException(
+        status_code=401,
+        detail="Invalid or expired citizen token. Please log in again.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            JWT_SECRET_KEY,
+            algorithms=[JWT_ALGORITHM],
+        )
+
+        user_id = payload.get("sub")
+        role = payload.get("role")
+
+        if role != "citizen" or not user_id:
+            raise credentials_error
+
+        try:
+            user_id = int(user_id)
+        except (ValueError, TypeError):
+            raise credentials_error
+
+        with get_db_connection() as connection:
+            user = connection.execute(
+                """
+                SELECT id, full_name, email, mobile, role, is_active
+                FROM public.users
+                WHERE id = %s
+                """,
+                (user_id,),
+            ).fetchone()
+
+        if user is None or user[4] != "citizen" or not user[5]:
+            raise HTTPException(
+                status_code=403,
+                detail="Citizen account is inactive or unavailable.",
+            )
+
+        return {
+            "id": user[0],
+            "full_name": user[1],
+            "email": user[2],
+            "mobile": user[3],
+            "role": user[4],
+        }
+
+    except jwt.InvalidTokenError:
+        raise credentials_error
+    # --------------------------------------------------
+# GENERAL ENDPOINTS
+# --------------------------------------------------
+
+@app.get("/")
+def home():
+    return {
+        "message": "Welcome to NagarSeva API!",
+        "status": "running",
+        "project": "NagarSeva",
+    }
+
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "service": "NagarSeva Backend",
+    }
+
+
+# --------------------------------------------------
+# CITIZEN REGISTRATION
+# --------------------------------------------------
+
+@app.post("/api/auth/register", status_code=201)
+def register_citizen(registration: CitizenRegistration):
+
+    full_name = registration.full_name.strip()
+    email = registration.email.strip().lower()
+    mobile = registration.mobile.strip()
+    password = registration.password
+
+    if len(full_name) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter a valid full name.",
+        )
+
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter a valid email address.",
+        )
+
+    normalized_mobile = mobile.replace("+", "").replace("-", "").replace(" ", "")
+
+    if not normalized_mobile.isdigit():
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter a valid mobile number.",
+        )
+
+    hashed_password = password_hash.hash(password)
+
+    try:
+        with get_db_connection() as connection:
+            row = connection.execute(
+                """
+                INSERT INTO public.users
+                    (full_name, email, mobile, password_hash, role)
+                VALUES (%s, %s, %s, %s, 'citizen')
+                RETURNING id, full_name, email, mobile, role, created_at
+                """,
+                (
+                    full_name,
+                    email,
+                    mobile,
+                    hashed_password,
+                ),
+            ).fetchone()
+
+        return {
+            "message": "Citizen account created successfully. You can now log in.",
+            "user": {
+                "id": row[0],
+                "full_name": row[1],
+                "email": row[2],
+                "mobile": row[3],
+                "role": row[4],
+                "created_at": row[5].isoformat(),
+            },
+        }
+
+    except psycopg.errors.UniqueViolation:
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this email or mobile number already exists.",
+        )
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Registration could not be completed. Please try again.",
+        )
+
+
+# --------------------------------------------------
+# CITIZEN LOGIN
+# --------------------------------------------------
+
+@app.post("/api/auth/login")
+def citizen_login(login: CitizenLogin):
+
+    email = login.email.strip().lower()
+
+    try:
+        with get_db_connection() as connection:
+            user = connection.execute(
+                """
+                SELECT id, full_name, email, mobile,
+                       password_hash, role, is_active
+                FROM public.users
+                WHERE email = %s
+                  AND role = 'citizen'
+                """,
+                (email,),
+            ).fetchone()
+
+        if user is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid email or password.",
+            )
+
+        if not user[6]:
+            raise HTTPException(
+                status_code=403,
+                detail="Your account is inactive. Please contact the administrator.",
+            )
+
+        try:
+            password_is_valid = password_hash.verify(
+                login.password,
+                user[4],
+            )
+        except Exception:
+            password_is_valid = False
+
+        if not password_is_valid:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid email or password.",
+            )
+
+        access_token = create_citizen_access_token(
+            user_id=user[0],
+            role=user[5],
+        )
+
+        return {
+            "message": "Citizen login successful.",
+            "access_token": access_token,
+            "token_type": "bearer",
+            "expires_in": JWT_EXPIRE_MINUTES * 60,
+            "user": {
+                "id": user[0],
+                "full_name": user[1],
+                "email": user[2],
+                "mobile": user[3],
+                "role": user[5],
+            },
+        }
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Login could not be completed. Please try again.",
+        )
+
+
+# --------------------------------------------------
+# CITIZEN PROFILE
+# --------------------------------------------------
+
+@app.get("/api/auth/me")
+def get_citizen_profile(
+    current_citizen: dict = Depends(get_current_citizen),
+):
+    return {
+        "authenticated": True,
+        "user": current_citizen,
+    }
+
+
+# --------------------------------------------------
+# ADMIN LOGIN
+# --------------------------------------------------
+
+@app.post("/api/admin/login")
+def admin_login(login: AdminLogin):
+
+    if login.username != ADMIN_USERNAME:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password.",
+        )
+
+    try:
+        password_is_valid = password_hash.verify(
+            login.password,
+            ADMIN_PASSWORD,
+        )
+    except Exception:
+        password_is_valid = False
+
+    if not password_is_valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password.",
+        )
+
+    access_token = create_access_token(login.username)
+
+    return {
+        "message": "Admin login successful.",
+        "access_token": access_token,
+        "token_type": "bearer",
+        "expires_in": JWT_EXPIRE_MINUTES * 60,
+    }
+
+
+# --------------------------------------------------
+# ADMIN PROFILE
+# --------------------------------------------------
+
+@app.get("/api/admin/me")
+def get_admin_profile(
+    current_admin: str = Depends(get_current_admin),
+):
+    return {
+        "authenticated": True,
+        "username": current_admin,
+        "role": "admin",
+    }
+
+
+# --------------------------------------------------
+# DEPARTMENT MANAGEMENT - ADMIN ONLY
+# --------------------------------------------------
+
+@app.get("/api/admin/departments")
+def get_departments(
+    current_admin: str = Depends(get_current_admin),
+):
+    try:
+        with get_db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, name, description, is_active, created_at
+                FROM public.departments
+                WHERE is_active = TRUE
+                ORDER BY name
+                """
+            ).fetchall()
+
+        return {
+            "total": len(rows),
+            "departments": [
+                {
+                    "id": row[0],
+                    "name": row[1],
+                    "description": row[2],
+                    "is_active": row[3],
+                    "created_at": row[4].isoformat(),
+                }
+                for row in rows
+            ],
+        }
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve departments.",
+        )
+
+
+# --------------------------------------------------
+# REPORT VALIDATION
+# --------------------------------------------------
+
+@app.post("/api/reports/validate")
+def validate_report(report: CivicReport):
+    return {
+        "message": "Report details validated successfully",
+        "saved": False,
+        "report": report.model_dump(),
+    }
+# --------------------------------------------------
+# CREATE CIVIC REPORT - CITIZEN ONLY
+# WITH OPTIONAL PHOTO UPLOAD
+# --------------------------------------------------
+
+@app.post("/api/reports", status_code=201)
+def create_report(
+    category: str = Form(...),
+    severity: str = Form(...),
+    area: str = Form(...),
+    address: str = Form(""),
+    description: str = Form(...),
+    photo: UploadFile | None = File(None),
+    current_citizen: dict = Depends(get_current_citizen),
+):
+    # Validate text fields
+    try:
+        report = CivicReport(
+            category=category.strip(),
+            severity=severity,
+            area=area.strip(),
+            address=address.strip(),
+            description=description.strip(),
+        )
+    except Exception as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        )
+
+    saved_photo_name = None
+    saved_photo_path = None
+
+    # Validate and save optional photo
+    if photo is not None and photo.filename:
+        if photo.content_type not in ALLOWED_PHOTO_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail="Only JPG, PNG and WebP photos are allowed.",
+            )
+
+        try:
+            photo_content = photo.file.read(MAX_PHOTO_SIZE + 1)
+
+            if len(photo_content) > MAX_PHOTO_SIZE:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Photo size must not exceed 5 MB.",
+                )
+
+            if not photo_content:
+                raise HTTPException(
+                    status_code=400,
+                    detail="The selected photo is empty.",
+                )
+
+            # Verify actual image format using file signatures
+            valid_image = False
+
+            if photo.content_type == "image/jpeg":
+                valid_image = photo_content.startswith(b"\xff\xd8\xff")
+
+            elif photo.content_type == "image/png":
+                valid_image = photo_content.startswith(
+                    b"\x89PNG\r\n\x1a\n"
+                )
+
+            elif photo.content_type == "image/webp":
+                valid_image = (
+                    len(photo_content) >= 12
+                    and photo_content[:4] == b"RIFF"
+                    and photo_content[8:12] == b"WEBP"
+                )
+
+            if not valid_image:
+                raise HTTPException(
+                    status_code=400,
+                    detail="The uploaded file is not a valid image.",
+                )
+
+            extension = ALLOWED_PHOTO_TYPES[photo.content_type]
+
+            saved_photo_name = f"{uuid4().hex}{extension}"
+            saved_photo_path = UPLOAD_DIR / saved_photo_name
+
+            with open(saved_photo_path, "wb") as image_file:
+                image_file.write(photo_content)
+
+        finally:
+            photo.file.close()
+
+    try:
+        with get_db_connection() as connection:
+            row = connection.execute(
+                """
+                INSERT INTO public.civic_reports
+                    (
+                        user_id,
+                        category,
+                        severity,
+                        area,
+                        address,
+                        description,
+                        photo_path
+                    )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING
+                    id,
+                    user_id,
+                    category,
+                    severity,
+                    area,
+                    address,
+                    description,
+                    status,
+                    created_at,
+                    photo_path
+                """,
+                (
+                    current_citizen["id"],
+                    report.category,
+                    report.severity,
+                    report.area,
+                    report.address,
+                    report.description,
+                    saved_photo_name,
+                ),
+            ).fetchone()
+
+        photo_url = (
+            f"/uploads/{row[9]}"
+            if row[9]
+            else None
+        )
+
+        return {
+            "message": "Civic report saved successfully",
+            "saved": True,
+            "report": {
+                "id": row[0],
+                "user_id": row[1],
+                "category": row[2],
+                "severity": row[3],
+                "area": row[4],
+                "address": row[5],
+                "description": row[6],
+                "status": row[7],
+                "created_at": row[8].isoformat(),
+                "photo_url": photo_url,
+            },
+        }
+
+    except HTTPException:
+        if saved_photo_path and saved_photo_path.exists():
+            saved_photo_path.unlink()
+        raise
+
+    except psycopg.Error:
+        if saved_photo_path and saved_photo_path.exists():
+            saved_photo_path.unlink()
+
+        raise HTTPException(
+            status_code=500,
+            detail="The report could not be saved. Please try again.",
+        )
+
+    except Exception:
+        if saved_photo_path and saved_photo_path.exists():
+            saved_photo_path.unlink()
+
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected error occurred while saving the report.",
+        )
+    # --------------------------------------------------
+# GET ALL REPORTS - ADMIN ONLY
+# --------------------------------------------------
+
+@app.get("/api/reports")
+def get_reports(
+    current_admin: str = Depends(get_current_admin),
+):
+    try:
+        with get_db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT
+                    r.id,
+                    r.user_id,
+                    r.category,
+                    r.severity,
+                    r.area,
+                    r.address,
+                    r.description,
+                    r.status,
+                    r.created_at,
+                    r.department_id,
+                    d.name,
+                    r.photo_path
+                FROM public.civic_reports AS r
+                LEFT JOIN public.departments AS d
+                    ON d.id = r.department_id
+                ORDER BY r.created_at DESC, r.id DESC
+                """
+            ).fetchall()
+
+        return {
+            "total": len(rows),
+            "reports": [
+                {
+                    "id": row[0],
+                    "user_id": row[1],
+                    "category": row[2],
+                    "severity": row[3],
+                    "area": row[4],
+                    "address": row[5],
+                    "description": row[6],
+                    "status": row[7],
+                    "created_at": row[8].isoformat(),
+                    "department_id": row[9],
+                    "department_name": row[10],
+                    "photo_url": (
+                        f"/uploads/{row[11]}" if row[11] else None
+                    ),
+                }
+                for row in rows
+            ],
+        }
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve civic reports.",
+        )
+
+
+# --------------------------------------------------
+# GET CITIZEN'S OWN REPORTS
+# --------------------------------------------------
+
+@app.get("/api/citizen/reports")
+def get_my_reports(
+    current_citizen: dict = Depends(get_current_citizen),
+):
+    try:
+        with get_db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT
+                    r.id,
+                    r.category,
+                    r.severity,
+                    r.area,
+                    r.address,
+                    r.description,
+                    r.status,
+                    r.created_at,
+                    r.department_id,
+                    d.name,
+                    r.photo_path
+                FROM public.civic_reports AS r
+                LEFT JOIN public.departments AS d
+                    ON d.id = r.department_id
+                WHERE r.user_id = %s
+                ORDER BY r.created_at DESC, r.id DESC
+                """,
+                (current_citizen["id"],),
+            ).fetchall()
+
+        return {
+            "total": len(rows),
+            "reports": [
+                {
+                    "id": row[0],
+                    "category": row[1],
+                    "severity": row[2],
+                    "area": row[3],
+                    "address": row[4],
+                    "description": row[5],
+                    "status": row[6],
+                    "created_at": row[7].isoformat(),
+                    "department_id": row[8],
+                    "department_name": row[9],
+                    "photo_url": (
+                        f"/uploads/{row[10]}" if row[10] else None
+                    ),
+                }
+                for row in rows
+            ],
+        }
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve your reports.",
+        )
+
+
+# --------------------------------------------------
+# GET ONE REPORT - ADMIN ONLY
+# --------------------------------------------------
+
+@app.get("/api/reports/{report_id}")
+def get_report_by_id(
+    report_id: int,
+    current_admin: str = Depends(get_current_admin),
+):
+    try:
+        with get_db_connection() as connection:
+            row = connection.execute(
+                """
+                SELECT
+                    r.id,
+                    r.user_id,
+                    r.category,
+                    r.severity,
+                    r.area,
+                    r.address,
+                    r.description,
+                    r.status,
+                    r.created_at,
+                    r.department_id,
+                    d.name,
+                    r.photo_path
+                FROM public.civic_reports AS r
+                LEFT JOIN public.departments AS d
+                    ON d.id = r.department_id
+                WHERE r.id = %s
+                """,
+                (report_id,),
+            ).fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No civic report found with ID {report_id}.",
+            )
+
+        return {
+            "report": {
+                "id": row[0],
+                "user_id": row[1],
+                "category": row[2],
+                "severity": row[3],
+                "area": row[4],
+                "address": row[5],
+                "description": row[6],
+                "status": row[7],
+                "created_at": row[8].isoformat(),
+                "department_id": row[9],
+                "department_name": row[10],
+                "photo_url": (
+                    f"/uploads/{row[11]}" if row[11] else None
+                ),
+            }
+        }
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve the requested civic report.",
+        )
+
+
+# --------------------------------------------------
+# GET ONE CITIZEN-OWNED REPORT
+# --------------------------------------------------
+
+@app.get("/api/citizen/reports/{report_id}")
+def get_my_report_by_id(
+    report_id: int,
+    current_citizen: dict = Depends(get_current_citizen),
+):
+    try:
+        with get_db_connection() as connection:
+            row = connection.execute(
+                """
+                SELECT
+                    r.id,
+                    r.category,
+                    r.severity,
+                    r.area,
+                    r.address,
+                    r.description,
+                    r.status,
+                    r.created_at,
+                    r.department_id,
+                    d.name,
+                    r.photo_path
+                FROM public.civic_reports AS r
+                LEFT JOIN public.departments AS d
+                    ON d.id = r.department_id
+                WHERE r.id = %s AND r.user_id = %s
+                """,
+                (report_id, current_citizen["id"]),
+            ).fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Report not found in your account.",
+            )
+
+        return {
+            "report": {
+                "id": row[0],
+                "category": row[1],
+                "severity": row[2],
+                "area": row[3],
+                "address": row[4],
+                "description": row[5],
+                "status": row[6],
+                "created_at": row[7].isoformat(),
+                "department_id": row[8],
+                "department_name": row[9],
+                "photo_url": (
+                    f"/uploads/{row[10]}" if row[10] else None
+                ),
+            }
+        }
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve your report.",
+        )
+    # --------------------------------------------------
+# ADMIN ASSIGN REPORT TO DEPARTMENT
+# --------------------------------------------------
+
+@app.patch("/api/admin/reports/{report_id}/department")
+def assign_report_department(
+    report_id: int,
+    assignment: DepartmentAssignment,
+    current_admin: str = Depends(get_current_admin),
+):
+    try:
+        with get_db_connection() as connection:
+            department = connection.execute(
+                """
+                SELECT id, name
+                FROM public.departments
+                WHERE id = %s AND is_active = TRUE
+                """,
+                (assignment.department_id,),
+            ).fetchone()
+
+            if department is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Department not found or inactive.",
+                )
+
+            report = connection.execute(
+                """
+                UPDATE public.civic_reports
+                SET department_id = %s
+                WHERE id = %s
+                RETURNING id, category, department_id
+                """,
+                (assignment.department_id, report_id),
+            ).fetchone()
+
+            if report is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Civic report not found.",
+                )
+
+        return {
+            "message": "Report assigned to department successfully.",
+            "report": {
+                "id": report[0],
+                "category": report[1],
+                "department_id": report[2],
+                "department_name": department[1],
+            },
+        }
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not assign the report to the department.",
+        )
+
+
+# --------------------------------------------------
+# ADMIN UPDATE REPORT STATUS
+# --------------------------------------------------
+
+@app.patch("/api/admin/reports/{report_id}/status")
+def update_report_status(
+    report_id: int,
+    status_update: ReportStatusUpdate,
+    current_admin: str = Depends(get_current_admin),
+):
+    try:
+        with get_db_connection() as connection:
+            row = connection.execute(
+                """
+                UPDATE public.civic_reports
+                SET status = %s
+                WHERE id = %s
+                RETURNING id, category, status
+                """,
+                (status_update.status, report_id),
+            ).fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Civic report not found.",
+            )
+
+        return {
+            "message": "Report status updated successfully.",
+            "report": {
+                "id": row[0],
+                "category": row[1],
+                "status": row[2],
+            },
+        }
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not update report status.",
+        )

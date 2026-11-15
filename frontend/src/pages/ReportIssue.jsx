@@ -206,22 +206,28 @@ function ReportIssue() {
       return
     }
 
+    // Prepare multipart form data
+    const formData = new FormData()
+
+    formData.append('category', category)
+    formData.append('severity', severity)
+    formData.append('area', area)
+    formData.append('address', address)
+    formData.append('description', description)
+
+    if (photo) {
+      formData.append('photo', photo)
+    }
+
     setLoading(true)
 
     try {
       const response = await fetch(`${API_URL}/api/reports`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          category,
-          severity,
-          area,
-          address,
-          description,
-        }),
+        body: formData,
       })
 
       let data
@@ -443,8 +449,8 @@ function ReportIssue() {
           </div>
 
           <p className="form-disclaimer">
-            Reports are saved to the NagarSeva database after successful
-            submission. Photo storage is not implemented yet.
+            Your report and attached photo will be saved after successful
+            submission.
           </p>
 
           {error && (
@@ -477,6 +483,19 @@ function ReportIssue() {
               <p>
                 Created: {new Date(savedReport.created_at).toLocaleString()}
               </p>
+
+              {savedReport.photo_url && (
+                <p>
+                  <a
+                    href={`${API_URL}${savedReport.photo_url}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    View uploaded photo
+                  </a>
+                </p>
+              )}
+
               <Link className="text-link" to="/my-reports">
                 View My Reports →
               </Link>

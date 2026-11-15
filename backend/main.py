@@ -13,7 +13,6 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
 
-
 # --------------------------------------------------
 # ENVIRONMENT CONFIGURATION
 # --------------------------------------------------
@@ -32,7 +31,6 @@ JWT_ALGORITHM = "HS256"
 
 password_hash = PasswordHash.recommended()
 bearer_scheme = HTTPBearer()
-
 
 # --------------------------------------------------
 # DATABASE CONNECTION
@@ -53,7 +51,6 @@ def get_db_connection():
             status_code=503,
             detail="Database connection failed. Check backend .env settings.",
         )
-
 
 # --------------------------------------------------
 # APPLICATION LIFESPAN
@@ -76,7 +73,6 @@ async def lifespan(app: FastAPI):
 
     yield
 
-
 # --------------------------------------------------
 # FASTAPI APPLICATION
 # --------------------------------------------------
@@ -84,7 +80,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="NagarSeva API",
     description="Civic Issue Intelligence and Resolution Platform",
-    version="1.5.0",
+    version="1.6.0",
     lifespan=lifespan,
 )
 
@@ -98,7 +94,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 
 # --------------------------------------------------
 # REQUEST MODELS
@@ -134,6 +129,9 @@ class ReportStatusUpdate(BaseModel):
         pattern="^(Submitted|In Progress|Resolved)$"
     )
 
+
+class DepartmentAssignment(BaseModel):
+    department_id: int = Field(gt=0)
 
 # --------------------------------------------------
 # JWT TOKEN GENERATION
@@ -173,7 +171,6 @@ def create_citizen_access_token(user_id: int, role: str):
         algorithm=JWT_ALGORITHM,
     )
 
-
 # --------------------------------------------------
 # JWT TOKEN VERIFICATION - ADMIN
 # --------------------------------------------------
@@ -203,7 +200,6 @@ def get_current_admin(
 
     except jwt.InvalidTokenError:
         raise credentials_error
-
 
 # --------------------------------------------------
 # JWT TOKEN VERIFICATION - CITIZEN
@@ -263,7 +259,6 @@ def get_current_citizen(
     except jwt.InvalidTokenError:
         raise credentials_error
 
-
 # --------------------------------------------------
 # GENERAL ENDPOINTS
 # --------------------------------------------------
@@ -283,7 +278,6 @@ def health_check():
         "status": "healthy",
         "service": "NagarSeva Backend",
     }
-
 
 # --------------------------------------------------
 # CITIZEN REGISTRATION
@@ -363,7 +357,6 @@ def register_citizen(registration: CitizenRegistration):
             detail="Registration could not be completed. Please try again.",
         )
 
-
 # --------------------------------------------------
 # CITIZEN LOGIN
 # --------------------------------------------------
@@ -440,7 +433,6 @@ def citizen_login(login: CitizenLogin):
             detail="Login could not be completed. Please try again.",
         )
 
-
 # --------------------------------------------------
 # CITIZEN PROFILE
 # --------------------------------------------------
@@ -453,7 +445,6 @@ def get_citizen_profile(
         "authenticated": True,
         "user": current_citizen,
     }
-
 
 # --------------------------------------------------
 # ADMIN LOGIN
@@ -491,7 +482,6 @@ def admin_login(login: AdminLogin):
         "expires_in": JWT_EXPIRE_MINUTES * 60,
     }
 
-
 # --------------------------------------------------
 # ADMIN PROFILE
 # --------------------------------------------------
@@ -506,6 +496,44 @@ def get_admin_profile(
         "role": "admin",
     }
 
+# --------------------------------------------------
+# DEPARTMENT MANAGEMENT - ADMIN ONLY
+# --------------------------------------------------
+
+@app.get("/api/admin/departments")
+def get_departments(
+    current_admin: str = Depends(get_current_admin),
+):
+    try:
+        with get_db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, name, description, is_active, created_at
+                FROM public.departments
+                WHERE is_active = TRUE
+                ORDER BY name
+                """
+            ).fetchall()
+
+        return {
+            "total": len(rows),
+            "departments": [
+                {
+                    "id": row[0],
+                    "name": row[1],
+                    "description": row[2],
+                    "is_active": row[3],
+                    "created_at": row[4].isoformat(),
+                }
+                for row in rows
+            ],
+        }
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve departments.",
+        )
 
 # --------------------------------------------------
 # REPORT VALIDATION
@@ -518,7 +546,6 @@ def validate_report(report: CivicReport):
         "saved": False,
         "report": report.model_dump(),
     }
-
 
 # --------------------------------------------------
 # CREATE CIVIC REPORT - CITIZEN ONLY
@@ -574,7 +601,6 @@ def create_report(
             detail="The report could not be saved. Please try again.",
         )
 
-
 # --------------------------------------------------
 # GET ALL REPORTS - ADMIN ONLY
 # --------------------------------------------------
@@ -587,10 +613,12 @@ def get_reports(
         with get_db_connection() as connection:
             rows = connection.execute(
                 """
-                SELECT id, user_id, category, severity, area, address,
-                       description, status, created_at
-                FROM civic_reports
-                ORDER BY created_at DESC, id DESC
+                SELECT r.id, r.user_id, r.category, r.severity, r.area, r.address,
+                       r.description, r.status, r.created_at,
+                       r.department_id, d.name
+                FROM public.civic_reports AS r
+                LEFT JOIN public.departments AS d ON d.id = r.department_id
+                ORDER BY r.created_at DESC, r.id DESC
                 """
             ).fetchall()
 
@@ -607,6 +635,8 @@ def get_reports(
                     "description": row[6],
                     "status": row[7],
                     "created_at": row[8].isoformat(),
+                    "department_id": row[9],
+                    "department_name": row[10],
                 }
                 for row in rows
             ],
@@ -621,7 +651,6 @@ def get_reports(
             detail="Could not retrieve civic reports.",
         )
 
-
 # --------------------------------------------------
 # GET CITIZEN'S OWN REPORTS
 # --------------------------------------------------
@@ -634,11 +663,13 @@ def get_my_reports(
         with get_db_connection() as connection:
             rows = connection.execute(
                 """
-                SELECT id, category, severity, area, address,
-                       description, status, created_at
-                FROM civic_reports
-                WHERE user_id = %s
-                ORDER BY created_at DESC, id DESC
+                SELECT r.id, r.category, r.severity, r.area, r.address,
+                       r.description, r.status, r.created_at,
+                       r.department_id, d.name
+                FROM public.civic_reports AS r
+                LEFT JOIN public.departments AS d ON d.id = r.department_id
+                WHERE r.user_id = %s
+                ORDER BY r.created_at DESC, r.id DESC
                 """,
                 (current_citizen["id"],),
             ).fetchall()
@@ -655,6 +686,8 @@ def get_my_reports(
                     "description": row[5],
                     "status": row[6],
                     "created_at": row[7].isoformat(),
+                    "department_id": row[8],
+                    "department_name": row[9],
                 }
                 for row in rows
             ],
@@ -669,7 +702,6 @@ def get_my_reports(
             detail="Could not retrieve your reports.",
         )
 
-
 # --------------------------------------------------
 # GET ONE REPORT - ADMIN ONLY
 # --------------------------------------------------
@@ -683,10 +715,12 @@ def get_report_by_id(
         with get_db_connection() as connection:
             row = connection.execute(
                 """
-                SELECT id, user_id, category, severity, area, address,
-                       description, status, created_at
-                FROM civic_reports
-                WHERE id = %s
+                SELECT r.id, r.user_id, r.category, r.severity, r.area, r.address,
+                       r.description, r.status, r.created_at,
+                       r.department_id, d.name
+                FROM public.civic_reports AS r
+                LEFT JOIN public.departments AS d ON d.id = r.department_id
+                WHERE r.id = %s
                 """,
                 (report_id,),
             ).fetchone()
@@ -708,6 +742,8 @@ def get_report_by_id(
                 "description": row[6],
                 "status": row[7],
                 "created_at": row[8].isoformat(),
+                "department_id": row[9],
+                "department_name": row[10],
             }
         }
 
@@ -719,7 +755,6 @@ def get_report_by_id(
             status_code=500,
             detail="Could not retrieve the requested civic report.",
         )
-
 
 # --------------------------------------------------
 # GET ONE CITIZEN-OWNED REPORT
@@ -734,10 +769,12 @@ def get_my_report_by_id(
         with get_db_connection() as connection:
             row = connection.execute(
                 """
-                SELECT id, category, severity, area, address,
-                       description, status, created_at
-                FROM civic_reports
-                WHERE id = %s AND user_id = %s
+                SELECT r.id, r.category, r.severity, r.area, r.address,
+                       r.description, r.status, r.created_at,
+                       r.department_id, d.name
+                FROM public.civic_reports AS r
+                LEFT JOIN public.departments AS d ON d.id = r.department_id
+                WHERE r.id = %s AND r.user_id = %s
                 """,
                 (report_id, current_citizen["id"]),
             ).fetchone()
@@ -758,6 +795,8 @@ def get_my_report_by_id(
                 "description": row[5],
                 "status": row[6],
                 "created_at": row[7].isoformat(),
+                "department_id": row[8],
+                "department_name": row[9],
             }
         }
 
@@ -770,6 +809,67 @@ def get_my_report_by_id(
             detail="Could not retrieve your report.",
         )
 
+# --------------------------------------------------
+# ADMIN ASSIGN REPORT TO DEPARTMENT
+# --------------------------------------------------
+
+@app.patch("/api/admin/reports/{report_id}/department")
+def assign_report_department(
+    report_id: int,
+    assignment: DepartmentAssignment,
+    current_admin: str = Depends(get_current_admin),
+):
+    try:
+        with get_db_connection() as connection:
+            department = connection.execute(
+                """
+                SELECT id, name
+                FROM public.departments
+                WHERE id = %s AND is_active = TRUE
+                """,
+                (assignment.department_id,),
+            ).fetchone()
+
+            if department is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Department not found or inactive.",
+                )
+
+            report = connection.execute(
+                """
+                UPDATE public.civic_reports
+                SET department_id = %s
+                WHERE id = %s
+                RETURNING id, category, department_id
+                """,
+                (assignment.department_id, report_id),
+            ).fetchone()
+
+            if report is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Civic report not found.",
+                )
+
+        return {
+            "message": "Report assigned to department successfully.",
+            "report": {
+                "id": report[0],
+                "category": report[1],
+                "department_id": report[2],
+                "department_name": department[1],
+            },
+        }
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not assign the report to the department.",
+        )
 
 # --------------------------------------------------
 # ADMIN UPDATE REPORT STATUS

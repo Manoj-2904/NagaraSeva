@@ -193,6 +193,13 @@ function TrackIssue() {
 
               <div className="report-detail-list">
                 <div>
+                  <strong>Department</strong>
+                  <p>
+                    {report.department_name || 'Not yet assigned'}
+                  </p>
+                </div>
+
+                <div>
                   <strong>Severity</strong>
                   <p>{report.severity}</p>
                 </div>
@@ -214,7 +221,7 @@ function TrackIssue() {
         <div className="reports-note">
           <strong>Note:</strong> Your report status is updated by the
           concerned authorities. Track your report anytime to view
-          the latest recorded status.
+          the latest recorded status and assigned department.
         </div>
       </main>
     </div>

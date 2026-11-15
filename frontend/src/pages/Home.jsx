@@ -51,18 +51,10 @@ function Home() {
         </Link>
 
         <nav className="nav-links" aria-label="Main navigation">
-          <Link className="active" to="/">
-            Home
-          </Link>
-
-          <Link to="/report">
-            Report Issue
-          </Link>
-
-          <Link to="/my-reports">
-            My Reports
-          </Link>
-
+          <Link className="active" to="/">Home</Link>
+          <Link to="/report">Report Issue</Link>
+          <Link to="/my-reports">My Reports</Link>
+          <Link to="/track-issue">Track Issue</Link>
           <a href="#services">Services</a>
           <a href="#about">About</a>
         </nav>

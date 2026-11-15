@@ -36,13 +36,22 @@ function MyReports() {
     setError('')
 
     try {
-      const response = await fetch(`${API_URL}/api/reports`)
+      const token = sessionStorage.getItem('nagarSevaCitizenToken')
+
+      if (!token) {
+        throw new Error('Please sign in to view your reports.')
+      }
+
+      const response = await fetch(`${API_URL}/api/citizen/reports`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      })
+
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(
-          data.detail || 'Unable to retrieve reports.'
-        )
+        throw new Error(data.detail || 'Unable to retrieve your reports.')
       }
 
       setReports(Array.isArray(data.reports) ? data.reports : [])
@@ -135,7 +144,7 @@ function MyReports() {
           <span className="eyebrow">YOUR CIVIC CONTRIBUTION</span>
           <h1>My Reports</h1>
           <p>
-            Search civic reports, filter by severity and status, and view
+            Search your civic reports, filter by severity and status, and view
             the details recorded in NagarSeva.
           </p>
         </section>
@@ -143,7 +152,7 @@ function MyReports() {
         <section className="reports-summary" aria-live="polite">
           <div className="reports-summary-icon">📋</div>
           <div>
-            <span>Total reports retrieved</span>
+            <span>Total reports submitted</span>
             <strong>{loading ? 'Loading…' : reports.length}</strong>
           </div>
         </section>
@@ -152,7 +161,7 @@ function MyReports() {
           <div className="reports-state" role="status">
             <span className="loading-spinner" />
             <h2>Loading reports…</h2>
-            <p>Fetching saved civic reports from NagarSeva.</p>
+            <p>Fetching your saved civic reports from NagarSeva.</p>
           </div>
         )}
 
@@ -161,6 +170,13 @@ function MyReports() {
             <span className="state-icon">⚠️</span>
             <h2>Could not load reports</h2>
             <p>{error}</p>
+
+            {error.includes('sign in') && (
+              <Link className="signup-button" to="/login">
+                Sign in →
+              </Link>
+            )}
+
             <button
               type="button"
               className="signup-button"
@@ -176,7 +192,7 @@ function MyReports() {
             <span className="state-icon">📝</span>
             <h2>No reports found</h2>
             <p>
-              No reports have been submitted yet. Start by reporting an
+              You haven't submitted any reports yet. Start by reporting an
               issue in your neighbourhood.
             </p>
             <Link className="signup-button" to="/report">
@@ -187,7 +203,10 @@ function MyReports() {
 
         {!loading && !error && reports.length > 0 && (
           <>
-            <section className="reports-toolbar" aria-label="Search and filter reports">
+            <section
+              className="reports-toolbar"
+              aria-label="Search and filter reports"
+            >
               <label className="reports-search">
                 <span>Search reports</span>
                 <input
@@ -220,7 +239,9 @@ function MyReports() {
                 >
                   <option value="All">All statuses</option>
                   {Array.from(
-                    new Set(reports.map((report) => report.status).filter(Boolean))
+                    new Set(
+                      reports.map((report) => report.status).filter(Boolean)
+                    )
                   ).map((status) => (
                     <option key={status} value={status}>
                       {status}
@@ -257,7 +278,10 @@ function MyReports() {
                 </button>
               </div>
             ) : (
-              <section className="reports-list" aria-label="Saved civic reports">
+              <section
+                className="reports-list"
+                aria-label="Your saved civic reports"
+              >
                 {filteredReports.map((report) => (
                   <article className="report-list-card" key={report.id}>
                     <div className="report-list-top">
@@ -325,9 +349,8 @@ function MyReports() {
         )}
 
         <div className="reports-note">
-          <strong>Development note:</strong> This page currently displays
-          all reports returned by the development API. Login and
-          user-specific report filtering have not been implemented yet.
+          <strong>Privacy:</strong> Only reports submitted through your
+          account are displayed here.
         </div>
       </main>
 

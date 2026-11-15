@@ -99,6 +99,13 @@ function ReportIssue() {
       return
     }
 
+    const token = sessionStorage.getItem('nagarSevaCitizenToken')
+
+    if (!token) {
+      setError('Please sign in before submitting a report.')
+      return
+    }
+
     setLoading(true)
 
     try {
@@ -106,6 +113,7 @@ function ReportIssue() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           category: form.category,

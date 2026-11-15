@@ -2,6 +2,8 @@
 import { useState } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 
+const API_URL = 'http://127.0.0.1:8000'
+
 function Login() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -21,8 +23,8 @@ function Login() {
 
     try {
       const endpoint = isAdminLogin
-        ? 'http://127.0.0.1:8000/api/admin/login'
-        : 'http://127.0.0.1:8000/api/auth/login'
+        ? `${API_URL}/api/admin/login`
+        : `${API_URL}/api/auth/login`
 
       const body = isAdminLogin
         ? { username: username.trim(), password }
@@ -50,15 +52,20 @@ function Login() {
 
         navigate('/admin/dashboard')
       } else {
-        sessionStorage.setItem(
+        // Save citizen authentication across browser tabs
+        localStorage.setItem(
           'nagarSevaCitizenToken',
           data.access_token
         )
 
-        sessionStorage.setItem(
+        localStorage.setItem(
           'nagarSevaCitizenUser',
           JSON.stringify(data.user)
         )
+
+        // Remove previous session-only credentials
+        sessionStorage.removeItem('nagarSevaCitizenToken')
+        sessionStorage.removeItem('nagarSevaCitizenUser')
 
         navigate('/my-reports')
       }
@@ -124,7 +131,7 @@ function Login() {
           />
 
           {error && (
-            <div className="login-error">
+            <div className="login-error" role="alert">
               {error}
             </div>
           )}

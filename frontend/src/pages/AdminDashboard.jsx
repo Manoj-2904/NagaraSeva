@@ -7,6 +7,10 @@ function AdminDashboard() {
 
   const [admin, setAdmin] = useState(null)
   const [reports, setReports] = useState([])
+  const [departments, setDepartments] = useState([])
+  const [assigningId, setAssigningId] = useState(null)
+  const [departmentMessage, setDepartmentMessage] = useState('')
+
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [updatingId, setUpdatingId] = useState(null)
@@ -17,7 +21,6 @@ function AdminDashboard() {
   const [statusFilter, setStatusFilter] = useState('All')
   const [severityFilter, setSeverityFilter] = useState('All')
 
-  // Report details popup states
   const [selectedReport, setSelectedReport] = useState(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
   const [detailsError, setDetailsError] = useState('')
@@ -63,6 +66,23 @@ function AdminDashboard() {
             ? reportsData.reports
             : []
         )
+
+        const departmentsResponse = await fetch(
+          'http://127.0.0.1:8000/api/admin/departments',
+          { headers }
+        )
+
+        if (departmentsResponse.ok) {
+          const departmentsData = await departmentsResponse.json()
+
+          setDepartments(
+            Array.isArray(departmentsData.departments)
+              ? departmentsData.departments.filter(
+                  (department) => department.is_active
+                )
+              : []
+          )
+        }
       } catch (err) {
         setError(err.message)
 
@@ -86,10 +106,10 @@ function AdminDashboard() {
     navigate('/admin/login', { replace: true })
   }
 
-  // Fetch complete report details with admin authentication
   const handleViewDetails = async (reportId) => {
     setSelectedReport(null)
     setDetailsError('')
+    setDepartmentMessage('')
     setDetailsLoading(true)
 
     const token = localStorage.getItem('nagarSevaAdminToken')
@@ -188,6 +208,85 @@ function AdminDashboard() {
     }
   }
 
+  // Assign a report to a department
+  const handleDepartmentChange = async (reportId, departmentId) => {
+    const token = localStorage.getItem('nagarSevaAdminToken')
+
+    if (!token) {
+      navigate('/admin/login', { replace: true })
+      return
+    }
+
+    if (!departmentId) return
+
+    setAssigningId(reportId)
+    setDepartmentMessage('')
+
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:8000/api/admin/reports/${reportId}/department`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            department_id: Number(departmentId),
+          }),
+        }
+      )
+
+      const data = await response.json()
+
+      if (response.status === 401) {
+        localStorage.removeItem('nagarSevaAdminToken')
+        navigate('/admin/login', { replace: true })
+        return
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || 'Department assignment failed.'
+        )
+      }
+
+      const updatedReport = data.report
+
+      setReports((previousReports) =>
+        previousReports.map((report) =>
+          report.id === reportId
+            ? {
+                ...report,
+                department_id: updatedReport.department_id,
+                department_name: updatedReport.department_name,
+              }
+            : report
+        )
+      )
+
+      setSelectedReport((previousReport) =>
+        previousReport?.id === reportId
+          ? {
+              ...previousReport,
+              department_id: updatedReport.department_id,
+              department_name: updatedReport.department_name,
+            }
+          : previousReport
+      )
+
+      setDepartmentMessage(
+        `Report #${reportId} assigned to ${updatedReport.department_name}.`
+      )
+    } catch (err) {
+      setDepartmentMessage(
+        err.message || 'Department assignment failed.'
+      )
+    } finally {
+      setAssigningId(null)
+    }
+  }
+
   const pending = reports.filter(
     (report) => report.status?.toLowerCase() === 'submitted'
   ).length
@@ -200,7 +299,6 @@ function AdminDashboard() {
     (report) => report.status?.toLowerCase() === 'resolved'
   ).length
 
-  // Search and filter reports
   const filteredReports = reports.filter((report) => {
     const search = searchTerm.toLowerCase().trim()
 
@@ -414,6 +512,7 @@ function AdminDashboard() {
                       <th>Category</th>
                       <th>Area</th>
                       <th>Severity</th>
+                      <th>Department</th>
                       <th>Status</th>
                       <th>Update Status</th>
                       <th>Details</th>
@@ -427,6 +526,9 @@ function AdminDashboard() {
                         <td>{report.category}</td>
                         <td>{report.area}</td>
                         <td>{report.severity}</td>
+                        <td>
+                          {report.department_name || 'Unassigned'}
+                        </td>
                         <td>{report.status}</td>
 
                         <td>
@@ -477,6 +579,7 @@ function AdminDashboard() {
           onClick={() => {
             setSelectedReport(null)
             setDetailsError('')
+            setDepartmentMessage('')
           }}
         >
           <div
@@ -497,6 +600,7 @@ function AdminDashboard() {
                 onClick={() => {
                   setSelectedReport(null)
                   setDetailsError('')
+                  setDepartmentMessage('')
                 }}
                 aria-label="Close details"
               >
@@ -520,6 +624,78 @@ function AdminDashboard() {
                   Report #{selectedReport.id}
                 </div>
 
+                {/* Department assignment */}
+                <div
+                  className="admin-detail-item"
+                  style={{ marginBottom: '20px' }}
+                >
+                  <span>Assigned Department</span>
+
+                  <strong
+                    style={{
+                      display: 'block',
+                      marginBottom: '12px',
+                    }}
+                  >
+                    {selectedReport.department_name ||
+                      'Not yet assigned'}
+                  </strong>
+
+                  <select
+                    className="admin-filter-select"
+                    style={{
+                      width: '100%',
+                      maxWidth: '420px',
+                    }}
+                    value={selectedReport.department_id || ''}
+                    disabled={
+                      assigningId === selectedReport.id ||
+                      departments.length === 0
+                    }
+                    onChange={(event) =>
+                      handleDepartmentChange(
+                        selectedReport.id,
+                        event.target.value
+                      )
+                    }
+                  >
+                    <option value="" disabled>
+                      {departments.length === 0
+                        ? 'No active departments available'
+                        : 'Select a department'}
+                    </option>
+
+                    {departments.map((department) => (
+                      <option
+                        key={department.id}
+                        value={department.id}
+                      >
+                        {department.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  {assigningId === selectedReport.id && (
+                    <small
+                      style={{
+                        display: 'block',
+                        marginTop: '8px',
+                      }}
+                    >
+                      Saving department assignment...
+                    </small>
+                  )}
+
+                  {departmentMessage && (
+                    <p
+                      className="admin-update-message"
+                      role="status"
+                    >
+                      {departmentMessage}
+                    </p>
+                  )}
+                </div>
+
                 <div className="admin-details-grid">
                   <div className="admin-detail-item">
                     <span>Category</span>
@@ -538,13 +714,16 @@ function AdminDashboard() {
 
                   <div className="admin-detail-item">
                     <span>Area</span>
-                    <strong>{selectedReport.area || 'Not provided'}</strong>
+                    <strong>
+                      {selectedReport.area || 'Not provided'}
+                    </strong>
                   </div>
 
                   <div className="admin-detail-item">
                     <span>Address</span>
                     <strong>
-                      {selectedReport.address?.trim() || 'Not provided'}
+                      {selectedReport.address?.trim() ||
+                        'Not provided'}
                     </strong>
                   </div>
 
@@ -552,7 +731,9 @@ function AdminDashboard() {
                     <span>Submitted On</span>
                     <strong>
                       {selectedReport.created_at
-                        ? new Date(selectedReport.created_at).toLocaleString()
+                        ? new Date(
+                            selectedReport.created_at
+                          ).toLocaleString()
                         : 'Not available'}
                     </strong>
                   </div>
@@ -561,7 +742,8 @@ function AdminDashboard() {
                 <div className="admin-description">
                   <span>Issue Description</span>
                   <p>
-                    {selectedReport.description || 'No description provided.'}
+                    {selectedReport.description ||
+                      'No description provided.'}
                   </p>
                 </div>
               </div>
@@ -572,6 +754,7 @@ function AdminDashboard() {
                 onClick={() => {
                   setSelectedReport(null)
                   setDetailsError('')
+                  setDepartmentMessage('')
                 }}
               >
                 Close

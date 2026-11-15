@@ -26,7 +26,28 @@ function TrackIssue() {
       return
     }
 
-    const token = sessionStorage.getItem('nagarSevaCitizenToken')
+    // Read the persistent citizen token.
+    let token = localStorage.getItem('nagarSevaCitizenToken')
+
+    // Migrate an older session token if one exists.
+    if (!token) {
+      token = sessionStorage.getItem('nagarSevaCitizenToken')
+
+      if (token) {
+        localStorage.setItem('nagarSevaCitizenToken', token)
+
+        const oldUser = sessionStorage.getItem(
+          'nagarSevaCitizenUser'
+        )
+
+        if (oldUser) {
+          localStorage.setItem('nagarSevaCitizenUser', oldUser)
+        }
+
+        sessionStorage.removeItem('nagarSevaCitizenToken')
+        sessionStorage.removeItem('nagarSevaCitizenUser')
+      }
+    }
 
     if (!token) {
       setError('Please sign in to track your reports.')
@@ -49,6 +70,13 @@ function TrackIssue() {
       )
 
       const data = await response.json()
+
+      if (response.status === 401) {
+        localStorage.removeItem('nagarSevaCitizenToken')
+        localStorage.removeItem('nagarSevaCitizenUser')
+
+        throw new Error('Your session has expired. Please sign in again.')
+      }
 
       if (!response.ok) {
         throw new Error(
@@ -155,7 +183,8 @@ function TrackIssue() {
             <h2>Unable to track report</h2>
             <p>{error}</p>
 
-            {error.includes('sign in') && (
+            {(error.includes('sign in') ||
+              error.includes('session has expired')) && (
               <Link className="signup-button" to="/login">
                 Sign in →
               </Link>

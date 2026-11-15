@@ -36,7 +36,28 @@ function MyReports() {
     setError('')
 
     try {
-      const token = sessionStorage.getItem('nagarSevaCitizenToken')
+      // Read the persistent citizen token.
+      let token = localStorage.getItem('nagarSevaCitizenToken')
+
+      // Migrate an older session token if one exists.
+      if (!token) {
+        token = sessionStorage.getItem('nagarSevaCitizenToken')
+
+        if (token) {
+          localStorage.setItem('nagarSevaCitizenToken', token)
+
+          const oldUser = sessionStorage.getItem(
+            'nagarSevaCitizenUser'
+          )
+
+          if (oldUser) {
+            localStorage.setItem('nagarSevaCitizenUser', oldUser)
+          }
+
+          sessionStorage.removeItem('nagarSevaCitizenToken')
+          sessionStorage.removeItem('nagarSevaCitizenUser')
+        }
+      }
 
       if (!token) {
         throw new Error('Please sign in to view your reports.')
@@ -51,6 +72,13 @@ function MyReports() {
       const data = await response.json()
 
       if (!response.ok) {
+        if (response.status === 401) {
+          localStorage.removeItem('nagarSevaCitizenToken')
+          localStorage.removeItem('nagarSevaCitizenUser')
+
+          throw new Error('Your session has expired. Please sign in again.')
+        }
+
         throw new Error(data.detail || 'Unable to retrieve your reports.')
       }
 
@@ -174,6 +202,12 @@ function MyReports() {
             {error.includes('sign in') && (
               <Link className="signup-button" to="/login">
                 Sign in →
+              </Link>
+            )}
+
+            {error.includes('session has expired') && (
+              <Link className="signup-button" to="/login">
+                Sign in again →
               </Link>
             )}
 

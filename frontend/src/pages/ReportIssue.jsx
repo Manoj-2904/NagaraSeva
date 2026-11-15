@@ -15,6 +15,68 @@ const issueCategories = [
   'Other Civic Issue',
 ]
 
+const allowedSeverities = ['Low', 'Medium', 'High', 'Critical']
+
+function getFriendlyError(data) {
+  if (!data) {
+    return 'Something went wrong. Please try again.'
+  }
+
+  if (Array.isArray(data.detail)) {
+    const errors = data.detail
+
+    if (errors.some((item) => item.loc?.includes('category'))) {
+      return 'Please select a valid complaint category.'
+    }
+
+    if (errors.some((item) => item.loc?.includes('severity'))) {
+      return 'Please choose a valid severity level.'
+    }
+
+    if (errors.some((item) => item.loc?.includes('area'))) {
+      return 'Please enter a valid locality or area.'
+    }
+
+    if (errors.some((item) => item.loc?.includes('description'))) {
+      return 'Description must contain between 10 and 1000 characters.'
+    }
+
+    return 'Some information is invalid. Please check the form and try again.'
+  }
+
+  if (typeof data.detail === 'string') {
+    return data.detail
+  }
+
+  return 'The report could not be saved. Please try again.'
+}
+
+function getCitizenToken() {
+  let token = localStorage.getItem('nagarSevaCitizenToken')
+
+  // Migrate an older session token if one exists.
+  if (!token) {
+    token = sessionStorage.getItem('nagarSevaCitizenToken')
+
+    if (token) {
+      localStorage.setItem('nagarSevaCitizenToken', token)
+
+      const oldUser = sessionStorage.getItem(
+        'nagarSevaCitizenUser'
+      )
+
+      if (oldUser) {
+        localStorage.setItem('nagarSevaCitizenUser', oldUser)
+      }
+
+      sessionStorage.removeItem('nagarSevaCitizenToken')
+      sessionStorage.removeItem('nagarSevaCitizenUser')
+    }
+  }
+
+  return token
+}
+
 function ReportIssue() {
   const [darkMode] = useState(
     () => localStorage.getItem('nagarSeva-theme') === 'dark'
@@ -85,21 +147,59 @@ function ReportIssue() {
     setSuccess('')
     setSavedReport(null)
 
-    if (
-      !form.category ||
-      !form.area.trim() ||
-      !form.description.trim()
-    ) {
-      setError('Please complete the required fields before continuing.')
+    const category = form.category.trim()
+    const severity = form.severity
+    const area = form.area.trim()
+    const address = form.address.trim()
+    const description = form.description.trim()
+
+    // Category validation
+    if (!category) {
+      setError('Please select a complaint category.')
       return
     }
 
-    if (form.description.trim().length < 10) {
+    if (!issueCategories.includes(category)) {
+      setError('Please select a valid complaint category.')
+      return
+    }
+
+    // Severity validation
+    if (!allowedSeverities.includes(severity)) {
+      setError('Please choose a valid severity level.')
+      return
+    }
+
+    // Area validation
+    if (!area) {
+      setError('Please enter your locality or area.')
+      return
+    }
+
+    if (area.length > 150) {
+      setError('Locality or area must not exceed 150 characters.')
+      return
+    }
+
+    // Address validation
+    if (address.length > 250) {
+      setError('Street or landmark must not exceed 250 characters.')
+      return
+    }
+
+    // Description validation
+    if (description.length < 10) {
       setError('Please describe the issue in at least 10 characters.')
       return
     }
 
-    const token = sessionStorage.getItem('nagarSevaCitizenToken')
+    if (description.length > 1000) {
+      setError('Description must not exceed 1000 characters.')
+      return
+    }
+
+    // Citizen authentication
+    const token = getCitizenToken()
 
     if (!token) {
       setError('Please sign in before submitting a report.')
@@ -116,22 +216,43 @@ function ReportIssue() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          category: form.category,
-          severity: form.severity,
-          area: form.area.trim(),
-          address: form.address.trim(),
-          description: form.description.trim(),
+          category,
+          severity,
+          area,
+          address,
+          description,
         }),
       })
 
-      const data = await response.json()
+      let data
+
+      try {
+        data = await response.json()
+      } catch {
+        throw new Error(
+          'The server returned an invalid response. Please try again.'
+        )
+      }
+
+      if (response.status === 401) {
+        localStorage.removeItem('nagarSevaCitizenToken')
+        localStorage.removeItem('nagarSevaCitizenUser')
+        sessionStorage.removeItem('nagarSevaCitizenToken')
+        sessionStorage.removeItem('nagarSevaCitizenUser')
+
+        throw new Error(
+          'Your session has expired. Please sign in again.'
+        )
+      }
+
+      if (response.status === 403) {
+        throw new Error(
+          'Your account cannot submit reports. Please contact the administrator.'
+        )
+      }
 
       if (!response.ok) {
-        const detail = Array.isArray(data.detail)
-          ? data.detail.map((item) => item.msg).join(', ')
-          : data.detail
-
-        throw new Error(detail || 'The report could not be saved.')
+        throw new Error(getFriendlyError(data))
       }
 
       if (data.saved !== true || !data.report?.id) {
@@ -145,7 +266,7 @@ function ReportIssue() {
     } catch (err) {
       setError(
         err.message === 'Failed to fetch'
-          ? 'Could not reach the backend. Check that FastAPI is running on port 8000.'
+          ? 'Could not reach NagarSeva. Check that the backend is running.'
           : err.message || 'Something went wrong. Please try again.'
       )
     } finally {
@@ -204,7 +325,11 @@ function ReportIssue() {
           </p>
         </section>
 
-        <form className="report-card" onSubmit={handleSubmit}>
+        <form
+          className="report-card"
+          onSubmit={handleSubmit}
+          noValidate
+        >
           <div className="report-card-heading">
             <span className="report-heading-icon">📍</span>
             <div>
@@ -220,7 +345,6 @@ function ReportIssue() {
                 name="category"
                 value={form.category}
                 onChange={updateField}
-                required
                 disabled={loading}
               >
                 <option value="">Select an issue category</option>
@@ -238,7 +362,6 @@ function ReportIssue() {
                 name="severity"
                 value={form.severity}
                 onChange={updateField}
-                required
                 disabled={loading}
               >
                 <option value="Low">Low — Minor issue</option>
@@ -268,7 +391,6 @@ function ReportIssue() {
                 onChange={updateField}
                 placeholder="e.g. Indiranagar, Jayanagar, Whitefield"
                 maxLength={150}
-                required
                 disabled={loading}
               />
             </label>
@@ -293,13 +415,11 @@ function ReportIssue() {
                 onChange={updateField}
                 placeholder="Describe what happened and where the issue is located..."
                 rows={5}
-                minLength={10}
                 maxLength={1000}
-                required
                 disabled={loading}
               />
               <small className="field-hint">
-                {form.description.length}/1000 characters
+                {form.description.length}/1000 characters (minimum 10)
               </small>
             </label>
 
@@ -330,6 +450,13 @@ function ReportIssue() {
           {error && (
             <p className="form-message error-message" role="alert">
               {error}
+              {(error.includes('sign in') ||
+                error.includes('session has expired')) && (
+                <>
+                  {' '}
+                  <Link to="/login">Sign in here →</Link>
+                </>
+              )}
             </p>
           )}
 

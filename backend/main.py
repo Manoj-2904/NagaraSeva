@@ -1009,21 +1009,71 @@ def update_report_status(
 ):
     try:
         with get_db_connection() as connection:
+
+            # Get the existing report and its current owner
+            existing_report = connection.execute(
+                """
+                SELECT id, user_id, category, status
+                FROM public.civic_reports
+                WHERE id = %s
+                FOR UPDATE
+                """,
+                (report_id,),
+            ).fetchone()
+
+            if existing_report is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Civic report not found.",
+                )
+
+            old_status = existing_report[3]
+            new_status = status_update.status
+            citizen_id = existing_report[1]
+
+            # Update report status
             row = connection.execute(
                 """
-                UPDATE civic_reports
+                UPDATE public.civic_reports
                 SET status = %s
                 WHERE id = %s
                 RETURNING id, category, status
                 """,
-                (status_update.status, report_id),
+                (new_status, report_id),
             ).fetchone()
 
-        if row is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Civic report not found.",
-            )
+            # Record status history only when status changes
+            if old_status != new_status:
+
+                connection.execute(
+                    """
+                    INSERT INTO public.report_status_history
+                    (report_id, old_status, new_status, remarks)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (
+                        report_id,
+                        old_status,
+                        new_status,
+                        f"Updated by admin: {current_admin}",
+                    ),
+                )
+
+                # Create citizen notification
+                connection.execute(
+                    """
+                    INSERT INTO public.notifications
+                    (user_id, report_id, title, message)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (
+                        citizen_id,
+                        report_id,
+                        "Report Status Updated",
+                        f"Your report #{report_id} status changed "
+                        f"from {old_status} to {new_status}.",
+                    ),
+                )
 
         return {
             "message": "Report status updated successfully.",
@@ -1041,4 +1091,163 @@ def update_report_status(
         raise HTTPException(
             status_code=500,
             detail="Could not update report status.",
+        )
+    
+# --------------------------------------------------
+# GET CITIZEN NOTIFICATIONS
+# --------------------------------------------------
+
+@app.get("/api/citizen/notifications")
+def get_citizen_notifications(
+    current_citizen: dict = Depends(get_current_citizen),
+):
+    try:
+        with get_db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, report_id, title, message,
+                       is_read, created_at
+                FROM public.notifications
+                WHERE user_id = %s
+                ORDER BY created_at DESC, id DESC
+                """,
+                (current_citizen["id"],),
+            ).fetchall()
+
+            unread_count = connection.execute(
+                """
+                SELECT COUNT(*)
+                FROM public.notifications
+                WHERE user_id = %s AND is_read = FALSE
+                """,
+                (current_citizen["id"],),
+            ).fetchone()[0]
+
+        return {
+            "total": len(rows),
+            "unread_count": unread_count,
+            "notifications": [
+                {
+                    "id": row[0],
+                    "report_id": row[1],
+                    "title": row[2],
+                    "message": row[3],
+                    "is_read": row[4],
+                    "created_at": row[5].isoformat(),
+                }
+                for row in rows
+            ],
+        }
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve notifications.",
+        )
+
+# --------------------------------------------------
+# MARK CITIZEN NOTIFICATION AS READ
+# --------------------------------------------------
+
+@app.patch("/api/citizen/notifications/{notification_id}/read")
+def mark_notification_as_read(
+    notification_id: int,
+    current_citizen: dict = Depends(get_current_citizen),
+):
+    try:
+        with get_db_connection() as connection:
+            row = connection.execute(
+                """
+                UPDATE public.notifications
+                SET is_read = TRUE
+                WHERE id = %s AND user_id = %s
+                RETURNING id, is_read
+                """,
+                (notification_id, current_citizen["id"]),
+            ).fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Notification not found.",
+            )
+
+        return {
+            "message": "Notification marked as read.",
+            "notification": {
+                "id": row[0],
+                "is_read": row[1],
+            },
+        }
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not update notification.",
+        )
+
+# --------------------------------------------------
+# GET CITIZEN REPORT STATUS HISTORY
+# --------------------------------------------------
+
+@app.get("/api/citizen/reports/{report_id}/history")
+def get_citizen_report_history(
+    report_id: int,
+    current_citizen: dict = Depends(get_current_citizen),
+):
+    try:
+        with get_db_connection() as connection:
+
+            # Verify that the report belongs to this citizen
+            report = connection.execute(
+                """
+                SELECT id
+                FROM public.civic_reports
+                WHERE id = %s AND user_id = %s
+                """,
+                (report_id, current_citizen["id"]),
+            ).fetchone()
+
+            if report is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Report not found in your account.",
+                )
+
+            rows = connection.execute(
+                """
+                SELECT id, old_status, new_status,
+                       remarks, created_at
+                FROM public.report_status_history
+                WHERE report_id = %s
+                ORDER BY created_at ASC, id ASC
+                """,
+                (report_id,),
+            ).fetchall()
+
+        return {
+            "report_id": report_id,
+            "total": len(rows),
+            "history": [
+                {
+                    "id": row[0],
+                    "old_status": row[1],
+                    "new_status": row[2],
+                    "remarks": row[3],
+                    "created_at": row[4].isoformat(),
+                }
+                for row in rows
+            ],
+        }
+
+    except HTTPException:
+        raise
+
+    except psycopg.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not retrieve report status history.",
         )

@@ -39,6 +39,22 @@ function MyReports() {
   const [statusFilter, setStatusFilter] = useState('All')
   const [selectedReport, setSelectedReport] = useState(null)
 
+  // Notification states
+  const [notifications, setNotifications] = useState([])
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [notificationsLoading, setNotificationsLoading] = useState(true)
+  const [notificationError, setNotificationError] = useState('')
+  const [updatingNotification, setUpdatingNotification] = useState(null)
+
+  // Report history states
+  const [reportHistory, setReportHistory] = useState([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+
+  const getToken = () =>
+    localStorage.getItem('nagarSevaCitizenToken') ||
+    sessionStorage.getItem('nagarSevaCitizenToken')
+
   const fetchReports = useCallback(async () => {
     setLoading(true)
     setError('')
@@ -46,7 +62,6 @@ function MyReports() {
     try {
       let token = localStorage.getItem('nagarSevaCitizenToken')
 
-      // Migrate an older session token if one exists.
       if (!token) {
         token = sessionStorage.getItem('nagarSevaCitizenToken')
 
@@ -101,9 +116,133 @@ function MyReports() {
     }
   }, [])
 
+  // Fetch citizen notifications
+  const fetchNotifications = useCallback(async () => {
+    setNotificationsLoading(true)
+    setNotificationError('')
+
+    try {
+      const token = getToken()
+
+      if (!token) {
+        throw new Error('Please sign in to view notifications.')
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/citizen/notifications`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || 'Unable to retrieve notifications.'
+        )
+      }
+
+      setNotifications(
+        Array.isArray(data.notifications) ? data.notifications : []
+      )
+      setUnreadCount(data.unread_count || 0)
+    } catch (err) {
+      setNotificationError(
+        err.message || 'Unable to load notifications.'
+      )
+    } finally {
+      setNotificationsLoading(false)
+    }
+  }, [])
+
+  // Mark a notification as read
+  const markNotificationAsRead = async (notificationId) => {
+    setUpdatingNotification(notificationId)
+
+    try {
+      const token = getToken()
+
+      if (!token) {
+        throw new Error('Please sign in again.')
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/citizen/notifications/${notificationId}/read`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || 'Unable to mark notification as read.'
+        )
+      }
+
+      await fetchNotifications()
+    } catch (err) {
+      setNotificationError(
+        err.message || 'Unable to update notification.'
+      )
+    } finally {
+      setUpdatingNotification(null)
+    }
+  }
+
+  // Fetch status history for a selected report
+  const fetchReportHistory = useCallback(async (reportId) => {
+    setHistoryLoading(true)
+    setHistoryError('')
+    setReportHistory([])
+
+    try {
+      const token = getToken()
+
+      if (!token) {
+        throw new Error('Please sign in again.')
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/citizen/reports/${reportId}/history`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || 'Unable to retrieve report history.'
+        )
+      }
+
+      setReportHistory(
+        Array.isArray(data.history) ? data.history : []
+      )
+    } catch (err) {
+      setHistoryError(
+        err.message || 'Unable to load report history.'
+      )
+    } finally {
+      setHistoryLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     fetchReports()
-  }, [fetchReports])
+    fetchNotifications()
+  }, [fetchReports, fetchNotifications])
 
   const filteredReports = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -148,6 +287,17 @@ function MyReports() {
       .replace(/\s+/g, '-')}`
   }
 
+  function openReportDetails(report) {
+    setSelectedReport(report)
+    fetchReportHistory(report.id)
+  }
+
+  function closeReportDetails() {
+    setSelectedReport(null)
+    setReportHistory([])
+    setHistoryError('')
+  }
+
   function resetFilters() {
     setSearch('')
     setSeverityFilter('All')
@@ -182,6 +332,171 @@ function MyReports() {
             Search your civic reports, filter by severity and status, and view
             the details recorded in NagarSeva.
           </p>
+        </section>
+
+        {/* CITIZEN NOTIFICATIONS */}
+        <section
+          className="citizen-notifications"
+          aria-label="Your notifications"
+          style={{
+            margin: '24px 0',
+            padding: '22px',
+            border: '1px solid var(--border-color, #355044)',
+            borderRadius: '16px',
+            background: 'var(--card-bg, #182820)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '12px',
+              marginBottom: '18px',
+            }}
+          >
+            <div>
+              <h2 style={{ margin: 0 }}>🔔 Notifications</h2>
+              <p style={{ margin: '6px 0 0', opacity: 0.75 }}>
+                Updates about your civic reports
+              </p>
+            </div>
+
+            <span
+              style={{
+                padding: '7px 13px',
+                borderRadius: '20px',
+                background: unreadCount > 0 ? '#fce7b2' : '#d9f5df',
+                color: '#173c2c',
+                fontWeight: 700,
+                fontSize: '13px',
+              }}
+            >
+              {unreadCount} unread
+            </span>
+          </div>
+
+          {notificationsLoading && (
+            <p role="status">Loading notifications...</p>
+          )}
+
+          {!notificationsLoading && notificationError && (
+            <div role="alert">
+              <p>{notificationError}</p>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={fetchNotifications}
+              >
+                Try again
+              </button>
+            </div>
+          )}
+
+          {!notificationsLoading &&
+            !notificationError &&
+            notifications.length === 0 && (
+              <div style={{ textAlign: 'center', padding: '22px 10px' }}>
+                <div style={{ fontSize: '32px' }}>📭</div>
+                <h3>No notifications yet</h3>
+                <p style={{ opacity: 0.7 }}>
+                  Updates about your submitted reports will appear here.
+                </p>
+              </div>
+            )}
+
+          {!notificationsLoading &&
+            notifications.length > 0 && (
+              <div style={{ display: 'grid', gap: '12px' }}>
+                {notifications.map((notification) => (
+                  <article
+                    key={notification.id}
+                    style={{
+                      padding: '16px',
+                      borderRadius: '12px',
+                      border: notification.is_read
+                        ? '1px solid var(--border-color, #355044)'
+                        : '1px solid #d9aa48',
+                      background: notification.is_read
+                        ? 'transparent'
+                        : 'rgba(217, 170, 72, 0.08)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '8px',
+                      }}
+                    >
+                      <strong>{notification.title}</strong>
+
+                      <span
+                        style={{
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          color: notification.is_read
+                            ? '#91b5a0'
+                            : '#d9aa48',
+                        }}
+                      >
+                        {notification.is_read ? 'READ' : '● UNREAD'}
+                      </span>
+                    </div>
+
+                    <p style={{ margin: '10px 0' }}>
+                      {notification.message}
+                    </p>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '10px',
+                      }}
+                    >
+                      <span style={{ fontSize: '12px', opacity: 0.7 }}>
+                        Report #{notification.report_id} ·{' '}
+                        {formatDate(notification.created_at)}
+                      </span>
+
+                      {!notification.is_read && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={
+                            updatingNotification === notification.id
+                          }
+                          onClick={() =>
+                            markNotificationAsRead(notification.id)
+                          }
+                        >
+                          {updatingNotification === notification.id
+                            ? 'Updating...'
+                            : 'Mark as read'}
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+
+          <div style={{ marginTop: '16px' }}>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={fetchNotifications}
+              disabled={notificationsLoading}
+            >
+              ↻ Refresh notifications
+            </button>
+          </div>
         </section>
 
         <section className="reports-summary" aria-live="polite">
@@ -395,7 +710,7 @@ function MyReports() {
                       <button
                         type="button"
                         className="secondary-button"
-                        onClick={() => setSelectedReport(report)}
+                        onClick={() => openReportDetails(report)}
                       >
                         View details →
                       </button>
@@ -424,10 +739,11 @@ function MyReports() {
         </div>
       </main>
 
+      {/* REPORT DETAILS AND STATUS HISTORY */}
       {selectedReport && (
         <div
           className="report-detail-backdrop"
-          onClick={() => setSelectedReport(null)}
+          onClick={closeReportDetails}
         >
           <section
             className="report-detail-panel"
@@ -449,7 +765,7 @@ function MyReports() {
               <button
                 type="button"
                 className="detail-close-button"
-                onClick={() => setSelectedReport(null)}
+                onClick={closeReportDetails}
                 aria-label="Close report details"
               >
                 ✕
@@ -512,10 +828,62 @@ function MyReports() {
               </div>
             </dl>
 
+            {/* STATUS HISTORY TIMELINE */}
+            <section
+              style={{
+                margin: '24px 0',
+                padding: '18px',
+                border: '1px solid var(--border-color, #355044)',
+                borderRadius: '12px',
+              }}
+            >
+              <h3 style={{ marginTop: 0 }}>📜 Status History</h3>
+
+              {historyLoading && (
+                <p role="status">Loading status history...</p>
+              )}
+
+              {historyError && (
+                <p role="alert">{historyError}</p>
+              )}
+
+              {!historyLoading &&
+                !historyError &&
+                reportHistory.length === 0 && (
+                  <p style={{ opacity: 0.7 }}>
+                    No status changes have been recorded yet.
+                  </p>
+                )}
+
+              {!historyLoading &&
+                reportHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{
+                      padding: '12px 0',
+                      borderBottom: '1px solid var(--border-color, #355044)',
+                    }}
+                  >
+                    <strong>
+                      {item.old_status || 'Initial status'} →{' '}
+                      {item.new_status}
+                    </strong>
+
+                    <p style={{ margin: '6px 0', opacity: 0.75 }}>
+                      {item.remarks || 'Status updated'}
+                    </p>
+
+                    <small style={{ opacity: 0.7 }}>
+                      {formatDate(item.created_at)}
+                    </small>
+                  </div>
+                ))}
+            </section>
+
             <button
               type="button"
               className="signup-button"
-              onClick={() => setSelectedReport(null)}
+              onClick={closeReportDetails}
             >
               Close details
             </button>

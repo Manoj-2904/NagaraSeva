@@ -218,7 +218,6 @@ function AdminDashboard() {
     }
   }
 
-  // Assign a report to a department
   const handleDepartmentChange = async (reportId, departmentId) => {
     const token = localStorage.getItem('nagarSevaAdminToken')
 
@@ -226,8 +225,6 @@ function AdminDashboard() {
       navigate('/admin/login', { replace: true })
       return
     }
-
-    if (!departmentId) return
 
     setAssigningId(reportId)
     setDepartmentMessage('')
@@ -242,7 +239,9 @@ function AdminDashboard() {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
-            department_id: Number(departmentId),
+            department_id: departmentId
+              ? Number(departmentId)
+              : null,
           }),
         }
       )
@@ -309,6 +308,33 @@ function AdminDashboard() {
     (report) => report.status?.toLowerCase() === 'resolved'
   ).length
 
+  // Department-wise report calculations
+  const departmentStats = departments.map((department) => {
+    const departmentReports = reports.filter(
+      (report) =>
+        String(report.department_id) === String(department.id)
+    )
+
+    return {
+      id: department.id,
+      name: department.name,
+      total: departmentReports.length,
+      pending: departmentReports.filter(
+        (report) => report.status?.toLowerCase() === 'submitted'
+      ).length,
+      inProgress: departmentReports.filter(
+        (report) => report.status?.toLowerCase() === 'in progress'
+      ).length,
+      resolved: departmentReports.filter(
+        (report) => report.status?.toLowerCase() === 'resolved'
+      ).length,
+    }
+  })
+
+  const unassignedReports = reports.filter(
+    (report) => !report.department_id
+  ).length
+
   const filteredReports = reports.filter((report) => {
     const search = searchTerm.toLowerCase().trim()
 
@@ -336,62 +362,43 @@ function AdminDashboard() {
 
   if (error) {
     return (
-      <div className="admin-dashboard-loading">
+      <div className="admin-dashboard-error">
         <p>{error}</p>
-        <button onClick={handleLogout}>Return to Login</button>
+        <button onClick={handleLogout}>Back to Login</button>
       </div>
     )
   }
 
-  const navigationItems = [
-    { name: 'Overview', icon: '◫' },
-    { name: 'All Reports', icon: '▤' },
-  ]
-
   return (
     <div className="admin-dashboard">
       <aside className="admin-sidebar">
-        <div className="admin-brand">
-          <div className="admin-brand-icon">N</div>
-          <div>
-            <h2>NagarSeva</h2>
-            <span>ADMIN PORTAL</span>
-          </div>
+        <div className="admin-sidebar-brand">
+          <h2>NagarSeva</h2>
+          <span>ADMIN PANEL</span>
         </div>
-
-        <div className="admin-sidebar-label">MAIN MENU</div>
 
         <nav className="admin-sidebar-nav">
-          {navigationItems.map((item) => (
-            <button
-              key={item.name}
-              className={activePage === item.name ? 'active' : ''}
-              onClick={() => setActivePage(item.name)}
-            >
-              <span className="admin-nav-icon">{item.icon}</span>
-              {item.name}
-            </button>
-          ))}
-        </nav>
-
-        <div className="admin-sidebar-bottom">
-          <div className="admin-profile">
-            <div className="admin-avatar">
-              {(admin?.username || 'A').charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <strong>{admin?.username || 'Admin'}</strong>
-              <span>Administrator</span>
-            </div>
-          </div>
+          <button
+            className={activePage === 'Overview' ? 'active' : ''}
+            onClick={() => setActivePage('Overview')}
+          >
+            Overview
+          </button>
 
           <button
-            className="admin-logout-button"
-            onClick={handleLogout}
+            className={activePage === 'All Reports' ? 'active' : ''}
+            onClick={() => setActivePage('All Reports')}
           >
-            ↪ <span>Logout</span>
+            All Reports
           </button>
-        </div>
+        </nav>
+
+        <button
+          className="admin-logout-button"
+          onClick={handleLogout}
+        >
+          Logout
+        </button>
       </aside>
 
       <div className="admin-main">
@@ -448,6 +455,98 @@ function AdminDashboard() {
             </section>
           )}
 
+          {/* Department Overview */}
+          {activePage === 'Overview' && (
+            <section
+              className="admin-reports"
+              style={{ marginBottom: '24px' }}
+            >
+              <h2>Department Overview</h2>
+              <p>
+                Track the number and status of reports assigned
+                to each active department.
+              </p>
+
+              {departmentStats.length === 0 ? (
+                <p>No active departments available.</p>
+              ) : (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns:
+                      'repeat(auto-fit, minmax(230px, 1fr))',
+                    gap: '16px',
+                    marginTop: '18px',
+                  }}
+                >
+                  {departmentStats.map((department) => (
+                    <article
+                      key={department.id}
+                      style={{
+                        padding: '18px',
+                        border:
+                          '1px solid var(--border-color, #d9e2dc)',
+                        borderRadius: '14px',
+                        background: 'var(--card-bg, #fff)',
+                      }}
+                    >
+                      <h3 style={{ marginTop: 0 }}>
+                        {department.name}
+                      </h3>
+
+                      <p
+                        style={{
+                          fontSize: '28px',
+                          fontWeight: 700,
+                          margin: '8px 0',
+                        }}
+                      >
+                        {department.total}
+                      </p>
+
+                      <p
+                        style={{
+                          margin: '0 0 12px',
+                          opacity: 0.7,
+                        }}
+                      >
+                        Assigned reports
+                      </p>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: '8px 14px',
+                          fontSize: '13px',
+                        }}
+                      >
+                        <span>
+                          Pending: {department.pending}
+                        </span>
+                        <span>
+                          In Progress: {department.inProgress}
+                        </span>
+                        <span>
+                          Resolved: {department.resolved}
+                        </span>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              <p
+                style={{
+                  marginTop: '18px',
+                  fontWeight: 600,
+                }}
+              >
+                Unassigned reports: {unassignedReports}
+              </p>
+            </section>
+          )}
+
           <section className="admin-reports">
             <h2>
               {activePage === 'Overview'
@@ -486,45 +585,31 @@ function AdminDashboard() {
                 <option value="High">High</option>
                 <option value="Critical">Critical</option>
               </select>
-
-              <button
-                className="admin-reset-button"
-                onClick={() => {
-                  setSearchTerm('')
-                  setStatusFilter('All')
-                  setSeverityFilter('All')
-                }}
-              >
-                Reset
-              </button>
             </div>
 
-            <p className="admin-result-count">
-              Showing {filteredReports.length} of {reports.length} reports
-            </p>
-
             {updateMessage && (
-              <p className="admin-update-message" role="status">
+              <p className="admin-update-message">
                 {updateMessage}
               </p>
             )}
 
             {filteredReports.length === 0 ? (
-              <p>No matching reports found.</p>
+              <p className="admin-empty-message">
+                No reports found.
+              </p>
             ) : (
               <div className="admin-table-wrapper">
-                <table>
+                <table className="admin-table">
                   <thead>
                     <tr>
-                      <th>ID</th>
+                      <th>Report ID</th>
                       <th>Category</th>
                       <th>Area</th>
                       <th>Severity</th>
                       <th>Department</th>
-                      <th>Photo</th>
                       <th>Status</th>
-                      <th>Update Status</th>
-                      <th>Details</th>
+                      <th>Photo</th>
+                      <th>Action</th>
                     </tr>
                   </thead>
 
@@ -534,63 +619,60 @@ function AdminDashboard() {
                         <td>#{report.id}</td>
                         <td>{report.category}</td>
                         <td>{report.area}</td>
-                        <td>{report.severity}</td>
+                        <td>
+                          <span
+                            className={`admin-severity ${report.severity?.toLowerCase()}`}
+                          >
+                            {report.severity || 'Not specified'}
+                          </span>
+                        </td>
+
                         <td>
                           {report.department_name || 'Unassigned'}
                         </td>
 
                         <td>
-                          {report.photo_url ? (
-                            <a
-                              href={getPhotoUrl(report.photo_url)}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              <img
-                                src={getPhotoUrl(report.photo_url)}
-                                alt={`Report ${report.id}`}
-                                loading="lazy"
-                                style={{
-                                  width: '65px',
-                                  height: '55px',
-                                  objectFit: 'cover',
-                                  borderRadius: '8px',
-                                }}
-                              />
-                            </a>
-                          ) : (
-                            <span>No photo</span>
-                          )}
-                        </td>
-
-                        <td>{report.status}</td>
-
-                        <td>
                           <select
-                            className="admin-status-select"
-                            value={report.status}
-                            disabled={updatingId === report.id}
+                            value={report.status || 'Submitted'}
                             onChange={(e) =>
                               handleStatusChange(
                                 report.id,
                                 e.target.value
                               )
                             }
+                            disabled={updatingId === report.id}
+                            className="admin-status-select"
                           >
-                            <option value="Submitted">Submitted</option>
-                            <option value="In Progress">In Progress</option>
-                            <option value="Resolved">Resolved</option>
+                            <option value="Submitted">
+                              Submitted
+                            </option>
+                            <option value="In Progress">
+                              In Progress
+                            </option>
+                            <option value="Resolved">
+                              Resolved
+                            </option>
                           </select>
+                        </td>
 
-                          {updatingId === report.id && (
-                            <small>Updating...</small>
+                        <td>
+                          {report.photo_url ? (
+                            <img
+                              src={getPhotoUrl(report.photo_url)}
+                              alt="Report"
+                              className="admin-report-thumbnail"
+                            />
+                          ) : (
+                            'No photo'
                           )}
                         </td>
 
                         <td>
                           <button
                             className="admin-view-button"
-                            onClick={() => handleViewDetails(report.id)}
+                            onClick={() =>
+                              handleViewDetails(report.id)
+                            }
                           >
                             View Details
                           </button>
@@ -605,217 +687,118 @@ function AdminDashboard() {
         </main>
       </div>
 
-      {/* Report Details Popup */}
-      {(detailsLoading || detailsError || selectedReport) && (
-        <div
-          className="admin-modal-overlay"
-          onClick={() => {
-            setSelectedReport(null)
-            setDetailsError('')
-            setDepartmentMessage('')
-          }}
-        >
-          <div
-            className="admin-details-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="report-details-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="admin-modal-header">
-              <div>
-                <span>REPORT INFORMATION</span>
-                <h2 id="report-details-title">Report Details</h2>
-              </div>
+      {detailsLoading && (
+        <div className="admin-modal-overlay">
+          <div className="admin-modal">
+            <p>Loading report details...</p>
+          </div>
+        </div>
+      )}
 
+      {detailsError && (
+        <div className="admin-modal-overlay">
+          <div className="admin-modal">
+            <p>{detailsError}</p>
+            <button onClick={() => setDetailsError('')}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedReport && (
+        <div className="admin-modal-overlay">
+          <div className="admin-modal">
+            <div className="admin-modal-header">
+              <h2>Report Details #{selectedReport.id}</h2>
               <button
-                className="admin-modal-close"
                 onClick={() => {
                   setSelectedReport(null)
                   setDetailsError('')
                   setDepartmentMessage('')
                 }}
-                aria-label="Close details"
               >
                 ×
               </button>
             </div>
 
-            {detailsLoading && (
-              <p className="admin-details-message">
-                Loading report details...
+            <div className="admin-modal-content">
+              <p>
+                <strong>Category:</strong>{' '}
+                {selectedReport.category}
               </p>
-            )}
 
-            {detailsError && (
-              <p className="admin-details-error">{detailsError}</p>
-            )}
+              <p>
+                <strong>Area:</strong> {selectedReport.area}
+              </p>
 
-            {selectedReport && (
-              <div className="admin-details-body">
-                <div className="admin-details-id">
-                  Report #{selectedReport.id}
-                </div>
+              <p>
+                <strong>Description:</strong>{' '}
+                {selectedReport.description}
+              </p>
 
-                {/* Uploaded report photo */}
-                {selectedReport.photo_url && (
-                  <div
-                    className="admin-detail-item"
-                    style={{ marginBottom: '20px' }}
-                  >
-                    <span>Uploaded Complaint Photo</span>
+              <p>
+                <strong>Severity:</strong>{' '}
+                {selectedReport.severity}
+              </p>
 
-                    <img
-                      src={getPhotoUrl(selectedReport.photo_url)}
-                      alt={`Evidence for report ${selectedReport.id}`}
-                      style={{
-                        display: 'block',
-                        width: '100%',
-                        maxHeight: '320px',
-                        objectFit: 'contain',
-                        borderRadius: '12px',
-                        marginTop: '12px',
-                      }}
-                    />
+              <p>
+                <strong>Status:</strong>{' '}
+                {selectedReport.status}
+              </p>
 
-                    <a
-                      href={getPhotoUrl(selectedReport.photo_url)}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        display: 'inline-block',
-                        marginTop: '10px',
-                      }}
-                    >
-                      Open original photo ↗
-                    </a>
-                  </div>
-                )}
+              <p>
+                <strong>Department:</strong>{' '}
+                {selectedReport.department_name || 'Unassigned'}
+              </p>
 
-                {/* Department assignment */}
-                <div
-                  className="admin-detail-item"
-                  style={{ marginBottom: '20px' }}
+              <div className="admin-department-assignment">
+                <label htmlFor="department-select">
+                  Assign Department
+                </label>
+
+                <select
+                  id="department-select"
+                  value={selectedReport.department_id || ''}
+                  onChange={(e) =>
+                    handleDepartmentChange(
+                      selectedReport.id,
+                      e.target.value
+                    )
+                  }
+                  disabled={assigningId === selectedReport.id}
                 >
-                  <span>Assigned Department</span>
+                  <option value="">Unassigned</option>
 
-                  <strong
-                    style={{
-                      display: 'block',
-                      marginBottom: '12px',
-                    }}
-                  >
-                    {selectedReport.department_name ||
-                      'Not yet assigned'}
-                  </strong>
-
-                  <select
-                    className="admin-filter-select"
-                    style={{
-                      width: '100%',
-                      maxWidth: '420px',
-                    }}
-                    value={selectedReport.department_id || ''}
-                    disabled={
-                      assigningId === selectedReport.id ||
-                      departments.length === 0
-                    }
-                    onChange={(event) =>
-                      handleDepartmentChange(
-                        selectedReport.id,
-                        event.target.value
-                      )
-                    }
-                  >
-                    <option value="" disabled>
-                      {departments.length === 0
-                        ? 'No active departments available'
-                        : 'Select a department'}
+                  {departments.map((department) => (
+                    <option
+                      key={department.id}
+                      value={department.id}
+                    >
+                      {department.name}
                     </option>
-
-                    {departments.map((department) => (
-                      <option
-                        key={department.id}
-                        value={department.id}
-                      >
-                        {department.name}
-                      </option>
-                    ))}
-                  </select>
-
-                  {assigningId === selectedReport.id && (
-                    <small
-                      style={{
-                        display: 'block',
-                        marginTop: '8px',
-                      }}
-                    >
-                      Saving department assignment...
-                    </small>
-                  )}
-
-                  {departmentMessage && (
-                    <p
-                      className="admin-update-message"
-                      role="status"
-                    >
-                      {departmentMessage}
-                    </p>
-                  )}
-                </div>
-
-                <div className="admin-details-grid">
-                  <div className="admin-detail-item">
-                    <span>Category</span>
-                    <strong>{selectedReport.category}</strong>
-                  </div>
-
-                  <div className="admin-detail-item">
-                    <span>Severity</span>
-                    <strong>{selectedReport.severity}</strong>
-                  </div>
-
-                  <div className="admin-detail-item">
-                    <span>Current Status</span>
-                    <strong>{selectedReport.status}</strong>
-                  </div>
-
-                  <div className="admin-detail-item">
-                    <span>Area</span>
-                    <strong>
-                      {selectedReport.area || 'Not provided'}
-                    </strong>
-                  </div>
-
-                  <div className="admin-detail-item">
-                    <span>Address</span>
-                    <strong>
-                      {selectedReport.address?.trim() ||
-                        'Not provided'}
-                    </strong>
-                  </div>
-
-                  <div className="admin-detail-item">
-                    <span>Submitted On</span>
-                    <strong>
-                      {selectedReport.created_at
-                        ? new Date(
-                            selectedReport.created_at
-                          ).toLocaleString()
-                        : 'Not available'}
-                    </strong>
-                  </div>
-                </div>
-
-                <div className="admin-description">
-                  <span>Issue Description</span>
-                  <p>
-                    {selectedReport.description ||
-                      'No description provided.'}
-                  </p>
-                </div>
+                  ))}
+                </select>
               </div>
-            )}
+
+              {assigningId === selectedReport.id && (
+                <p>Updating department...</p>
+              )}
+
+              {departmentMessage && (
+                <p>{departmentMessage}</p>
+              )}
+
+              {selectedReport.photo_url && (
+                <div className="admin-modal-photo">
+                  <h3>Attached Photo</h3>
+                  <img
+                    src={getPhotoUrl(selectedReport.photo_url)}
+                    alt="Civic report"
+                  />
+                </div>
+              )}
+            </div>
 
             <div className="admin-modal-footer">
               <button

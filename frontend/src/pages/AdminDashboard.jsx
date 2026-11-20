@@ -30,6 +30,7 @@ function AdminDashboard() {
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
   const [severityFilter, setSeverityFilter] = useState('All')
+  const [departmentFilter, setDepartmentFilter] = useState('All')
 
   const [selectedReport, setSelectedReport] = useState(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
@@ -335,6 +336,7 @@ function AdminDashboard() {
     (report) => !report.department_id
   ).length
 
+  // Search and filter reports
   const filteredReports = reports.filter((report) => {
     const search = searchTerm.toLowerCase().trim()
 
@@ -349,7 +351,18 @@ function AdminDashboard() {
     const matchesSeverity =
       severityFilter === 'All' || report.severity === severityFilter
 
-    return matchesSearch && matchesStatus && matchesSeverity
+    const matchesDepartment =
+      departmentFilter === 'All' ||
+      (departmentFilter === 'Unassigned'
+        ? !report.department_id
+        : String(report.department_id) === departmentFilter)
+
+    return (
+      matchesSearch &&
+      matchesStatus &&
+      matchesSeverity &&
+      matchesDepartment
+    )
   })
 
   if (loading) {
@@ -585,6 +598,25 @@ function AdminDashboard() {
                 <option value="High">High</option>
                 <option value="Critical">Critical</option>
               </select>
+
+              {/* Department Filter */}
+              <select
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
+                className="admin-filter-select"
+              >
+                <option value="All">All Departments</option>
+                <option value="Unassigned">Unassigned</option>
+
+                {departments.map((department) => (
+                  <option
+                    key={department.id}
+                    value={String(department.id)}
+                  >
+                    {department.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {updateMessage && (
@@ -619,6 +651,7 @@ function AdminDashboard() {
                         <td>#{report.id}</td>
                         <td>{report.category}</td>
                         <td>{report.area}</td>
+
                         <td>
                           <span
                             className={`admin-severity ${report.severity?.toLowerCase()}`}

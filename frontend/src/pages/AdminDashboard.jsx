@@ -1,3 +1,4 @@
+import ComplaintMap from './ComplaintMap'
 
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -235,6 +236,9 @@ function AdminDashboard() {
     }
   }
 
+  const [proofMessage,setProofMessage]=useState('')
+  const [proofBusy,setProofBusy]=useState(false)
+  const submitProof=async(e)=>{e.preventDefault();const id=selectedReport.id;const body=new FormData(e.currentTarget);setProofBusy(true);setProofMessage('');try{const r=await fetch(`${API_URL}/api/admin/reports/${id}/resolution`,{method:'POST',headers:{Authorization:`Bearer ${localStorage.getItem('nagarSevaAdminToken')}`},body});const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'Resolution failed');setReports(old=>old.map(x=>x.id===id?{...x,...data.report}:x));setSelectedReport(old=>old?.id===id?{...old,...data.report}:old);setProofMessage('Resolution saved.')}catch(err){setProofMessage(err.message)}finally{setProofBusy(false)}}
   const handleStatusChange = async (reportId, newStatus) => {
     const token = localStorage.getItem('nagarSevaAdminToken')
 
@@ -485,6 +489,7 @@ function AdminDashboard() {
           <button className={activePage === 'Escalations' ? 'active' : ''} onClick={() => setActivePage('Escalations')}>
             Escalations
           </button>
+          <button className={activePage === "Complaint Map" ? "active" : ""} onClick={() => setActivePage("Complaint Map")}>Complaint Map</button>
         </nav>
 
         <button
@@ -519,7 +524,7 @@ function AdminDashboard() {
             <h2>
               {activePage === 'Overview'
                 ? 'Dashboard Overview'
-                : activePage === 'Escalations' ? 'Escalation Management' : 'All Civic Reports'}
+                : activePage === 'Escalations' ? 'Escalation Management' : activePage === 'Complaint Map' ? 'Geographic Complaint Map' : 'All Civic Reports'}
             </h2>
             <p>
               Monitor and manage citizen-reported issues across
@@ -700,7 +705,8 @@ function AdminDashboard() {
               </section>
             </>
           )}
-          {activePage !== 'Escalations' && (
+          {activePage === 'Complaint Map' && <ComplaintMap reports={reports}/>}
+          {activePage !== 'Escalations' && activePage !== 'Complaint Map' && (
           <section className="admin-reports">
             <h2>
               {activePage === 'Overview'
@@ -980,6 +986,9 @@ function AdminDashboard() {
                 <p>{departmentMessage}</p>
               )}
 
+              {selectedReport.resolution_photo_url && <div className="admin-modal-photo"><h3>Resolution proof</h3><img src={getPhotoUrl(selectedReport.resolution_photo_url)} alt="Resolution evidence"/><p>{selectedReport.resolution_remarks}</p></div>}
+              {selectedReport.status !== 'Resolved' && <form key={selectedReport.id} onSubmit={submitProof} style={{display:'grid',gap:12,margin:'20px 0'}}><h3>Resolve with proof</h3><label>After-resolution photo <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required/></label><label>Resolution remarks <textarea name="remarks" minLength={5} maxLength={1000} required/></label><button type="submit" disabled={proofBusy}>{proofBusy?'Saving…':'Upload proof and resolve'}</button></form>}
+              {proofMessage&&<p role="status">{proofMessage}</p>}
               {selectedReport.photo_url && (
                 <div className="admin-modal-photo">
                   <h3>Attached Photo</h3>

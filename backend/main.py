@@ -575,8 +575,12 @@ def create_report(
     address: str = Form(""),
     description: str = Form(...),
     photo: UploadFile | None = File(None),
+    latitude: float | None = Form(None),
+    longitude: float | None = Form(None),
     current_citizen: dict = Depends(get_current_citizen),
 ):
+    if (latitude is None) != (longitude is None) or (latitude is not None and not (-90 <= latitude <= 90 and -180 <= longitude <= 180)):
+        raise HTTPException(status_code=422, detail="Invalid location coordinates.")
     saved_photo_path = None
 
     try:
@@ -654,9 +658,9 @@ def create_report(
                 INSERT INTO public.civic_reports
                     (
                         user_id, category, severity, area,
-                        address, description, photo_path
+                        address, description, photo_path, latitude, longitude
                     )
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, user_id, category, severity, area,
                           address, description, status, created_at,
                           photo_path
@@ -668,7 +672,7 @@ def create_report(
                     report.area,
                     report.address,
                     report.description,
-                    photo_filename,
+                    photo_filename, latitude, longitude,
                 ),
             ).fetchone()
 
@@ -752,7 +756,7 @@ def get_reports(
 
                         ELSE 'On Track'
                     END AS sla_status,
-                    r.escalation_level, r.escalation_reason, r.escalated_at
+                    r.escalation_level, r.escalation_reason, r.escalated_at, r.latitude, r.longitude, r.resolution_photo, r.resolution_remarks
 
                 FROM public.civic_reports AS r
 
@@ -801,6 +805,8 @@ def get_reports(
                     "escalation_level": row[14],
                     "escalation_reason": row[15],
                     "escalated_at": row[16].isoformat() if row[16] else None,
+                    "latitude": row[17], "longitude": row[18],
+                    "resolution_photo_url": f"/uploads/{row[19]}" if row[19] else None, "resolution_remarks": row[20],
                 }
 
                 reports.append(report_data)
@@ -846,7 +852,7 @@ def get_my_reports(
                 SELECT r.id, r.category, r.severity,
                        r.area, r.address, r.description,
                        r.status, r.created_at,
-                       r.department_id, d.name, r.photo_path
+                       r.department_id, d.name, r.photo_path, r.resolution_photo, r.resolution_remarks, r.sla_deadline
                 FROM public.civic_reports AS r
                 LEFT JOIN public.departments AS d
                     ON d.id = r.department_id
@@ -861,6 +867,8 @@ def get_my_reports(
             "reports": [
                 {
                     "id": row[0],
+                    "citizen_name": current_citizen["full_name"],
+                    "sla_deadline": row[13].isoformat() if row[13] else None,
                     "category": row[1],
                     "severity": row[2],
                     "area": row[3],
@@ -870,6 +878,7 @@ def get_my_reports(
                     "created_at": row[7].isoformat(),
                     "department_id": row[8],
                     "department_name": row[9],
+                    "resolution_photo_url": f"/uploads/{row[11]}" if row[11] else None, "resolution_remarks": row[12],
                     "photo_url": (
                         f"/uploads/{row[10]}" if row[10] else None
                     ),
@@ -905,7 +914,7 @@ def get_report_by_id(
                        r.description, r.status,
                        r.created_at, r.department_id,
                        d.name, r.photo_path, r.sla_deadline,
-                       r.escalation_level, r.escalation_reason, r.escalated_at
+                       r.escalation_level, r.escalation_reason, r.escalated_at, r.resolution_photo, r.resolution_remarks
                 FROM public.civic_reports AS r
                 LEFT JOIN public.departments AS d
                     ON d.id = r.department_id
@@ -937,6 +946,7 @@ def get_report_by_id(
                 "escalation_level": row[13],
                 "escalation_reason": row[14],
                 "escalated_at": row[15].isoformat() if row[15] else None,
+                "resolution_photo_url": f"/uploads/{row[16]}" if row[16] else None, "resolution_remarks": row[17],
                 "photo_url": (
                     f"/uploads/{row[11]}" if row[11] else None
                 ),
@@ -1081,7 +1091,7 @@ def update_report_status(
             # Get the existing report and its current owner
             existing_report = connection.execute(
                 """
-                SELECT id, user_id, category, status
+                SELECT id, user_id, category, status, resolution_photo
                 FROM public.civic_reports
                 WHERE id = %s
                 FOR UPDATE
@@ -1098,6 +1108,8 @@ def update_report_status(
             old_status = existing_report[3]
             new_status = status_update.status
             citizen_id = existing_report[1]
+            if new_status == "Resolved" and old_status != "Resolved" and not existing_report[4]:
+                raise HTTPException(status_code=409, detail="Open report details and upload resolution proof first.")
 
             # Update report status
             row = connection.execute(
@@ -1385,3 +1397,34 @@ def escalate_report(report_id: int, payload: EscalationRequest,
         raise
     except psycopg.Error:
         raise HTTPException(status_code=500, detail="Could not escalate report.")
+
+
+@app.post("/api/admin/reports/{report_id}/resolution")
+def resolve_with_proof(report_id: int, remarks: str = Form(...), photo: UploadFile = File(...), current_admin: str = Depends(get_current_admin)):
+    remarks = remarks.strip()
+    if not 5 <= len(remarks) <= 1000:
+        raise HTTPException(422, "Enter 5–1000 characters of resolution remarks.")
+    extension = ALLOWED_PHOTO_TYPES.get(photo.content_type)
+    data = photo.file.read(MAX_PHOTO_SIZE + 1)
+    photo.file.close()
+    valid = (extension == '.jpg' and data.startswith(b'\xff\xd8\xff')) or (extension == '.png' and data.startswith(b'\x89PNG\r\n\x1a\n')) or (extension == '.webp' and data[:4] == b'RIFF' and data[8:12] == b'WEBP')
+    if not valid or len(data) > MAX_PHOTO_SIZE:
+        raise HTTPException(400, "Upload a valid JPG, PNG or WebP image up to 5 MB.")
+    filename = f"{uuid4().hex}{extension}"
+    path = UPLOAD_DIR / filename
+    try:
+        with get_db_connection() as connection:
+            row = connection.execute("SELECT user_id, status FROM public.civic_reports WHERE id=%s FOR UPDATE", (report_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "Report not found.")
+            if row[1] == 'Resolved':
+                raise HTTPException(409, "Report is already resolved.")
+            path.write_bytes(data)
+            connection.execute("UPDATE public.civic_reports SET status='Resolved', resolution_photo=%s, resolution_remarks=%s WHERE id=%s", (filename, remarks, report_id))
+            connection.execute("INSERT INTO public.report_status_history (report_id,old_status,new_status,remarks) VALUES (%s,%s,'Resolved',%s)", (report_id,row[1],remarks))
+            if row[0] is not None:
+                connection.execute("INSERT INTO public.notifications (user_id,report_id,title,message) VALUES (%s,%s,%s,%s)", (row[0],report_id,'Report Resolved',f'Report #{report_id} has been resolved with photographic evidence.'))
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    return {"report":{"id":report_id,"status":"Resolved","resolution_photo_url":f"/uploads/{filename}","resolution_remarks":remarks}}

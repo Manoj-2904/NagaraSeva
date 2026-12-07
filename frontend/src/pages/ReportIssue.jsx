@@ -1,3 +1,4 @@
+import ComplaintMap from './ComplaintMap'
 
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -90,6 +91,7 @@ function ReportIssue() {
     address: '',
   })
 
+  const [point, setPoint] = useState(null)
   const [photo, setPhoto] = useState(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
@@ -214,6 +216,7 @@ function ReportIssue() {
     formData.append('area', area)
     formData.append('address', address)
     formData.append('description', description)
+    if (point) { formData.append('latitude', String(point.latitude)); formData.append('longitude', String(point.longitude)) }
 
     if (photo) {
       formData.append('photo', photo)
@@ -402,6 +405,7 @@ function ReportIssue() {
               />
             </label>
 
+            <div className="form-field full-width"><ComplaintMap area={form.area} point={point} onPick={setPoint}/></div>
             <label className="form-field full-width">
               <span>Street or landmark (optional)</span>
               <input

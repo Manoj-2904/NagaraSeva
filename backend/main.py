@@ -567,7 +567,6 @@ def validate_report(report: CivicReport):
 # --------------------------------------------------
 
 @app.post("/api/reports", status_code=201)
-@app.post("/api/reports", status_code=201)
 def create_report(
     category: str = Form(...),
     severity: str = Form(...),
@@ -709,11 +708,11 @@ def create_report(
         if photo:
             photo.file.close()
 
+
 # --------------------------------------------------
-# GET ALL REPORTS - ADMIN ONLY
+# GET ALL REPORTS - ADMIN ONLY (WITH SLA TRACKING)
 # --------------------------------------------------
 
-@app.get("/api/reports")
 @app.get("/api/reports")
 def get_reports(
     current_admin: str = Depends(get_current_admin),
@@ -722,21 +721,52 @@ def get_reports(
         with get_db_connection() as connection:
             rows = connection.execute(
                 """
-                SELECT r.id, r.user_id, r.category, r.severity,
-                       r.area, r.address, r.description, r.status,
-                       r.created_at, r.department_id, d.name,
-                       r.photo_path
+                SELECT
+                    r.id,
+                    r.user_id,
+                    r.category,
+                    r.severity,
+                    r.area,
+                    r.address,
+                    r.description,
+                    r.status,
+                    r.created_at,
+                    r.department_id,
+                    d.name AS department_name,
+                    r.photo_path,
+                    r.sla_deadline,
+                    CASE
+                        WHEN LOWER(TRIM(r.status)) = 'resolved'
+                            THEN 'Resolved'
+
+                        WHEN r.sla_deadline IS NULL
+                            THEN 'Not Set'
+
+                        WHEN CURRENT_TIMESTAMP > r.sla_deadline
+                            THEN 'Overdue'
+
+                        WHEN CURRENT_TIMESTAMP >=
+                             r.sla_deadline - INTERVAL '12 hours'
+                            THEN 'Due Soon'
+
+                        ELSE 'On Track'
+                    END AS sla_status
+
                 FROM public.civic_reports AS r
+
                 LEFT JOIN public.departments AS d
                     ON d.id = r.department_id
+
                 ORDER BY r.created_at DESC, r.id DESC
                 """
             ).fetchall()
 
-        return {
-            "total": len(rows),
-            "reports": [
-                {
+            reports = []
+
+            for row in rows:
+                sla_status = row[13]
+
+                report_data = {
                     "id": row[0],
                     "user_id": row[1],
                     "category": row[2],
@@ -745,16 +775,47 @@ def get_reports(
                     "address": row[5],
                     "description": row[6],
                     "status": row[7],
-                    "created_at": row[8].isoformat(),
+
+                    "created_at": (
+                        row[8].isoformat()
+                        if row[8] else None
+                    ),
+
                     "department_id": row[9],
                     "department_name": row[10],
+
                     "photo_url": (
-                        f"/uploads/{row[11]}" if row[11] else None
+                        f"/uploads/{row[11]}"
+                        if row[11] else None
                     ),
+
+                    "sla_deadline": (
+                        row[12].isoformat()
+                        if row[12] else None
+                    ),
+
+                    "sla_status": sla_status,
+                    "is_overdue": sla_status == "Overdue",
                 }
-                for row in rows
-            ],
-        }
+
+                reports.append(report_data)
+
+            overdue_count = sum(
+                1 for report in reports
+                if report["is_overdue"]
+            )
+
+            due_soon_count = sum(
+                1 for report in reports
+                if report["sla_status"] == "Due Soon"
+            )
+
+            return {
+                "total": len(reports),
+                "overdue_count": overdue_count,
+                "due_soon_count": due_soon_count,
+                "reports": reports,
+            }
 
     except HTTPException:
         raise
@@ -765,12 +826,10 @@ def get_reports(
             detail="Could not retrieve civic reports.",
         )
 
-
 # --------------------------------------------------
 # GET CITIZEN'S OWN REPORTS
 # --------------------------------------------------
 
-@app.get("/api/citizen/reports")
 @app.get("/api/citizen/reports")
 def get_my_reports(
     current_citizen: dict = Depends(get_current_citizen),
@@ -779,8 +838,9 @@ def get_my_reports(
         with get_db_connection() as connection:
             rows = connection.execute(
                 """
-                SELECT r.id, r.category, r.severity, r.area, r.address,
-                       r.description, r.status, r.created_at,
+                SELECT r.id, r.category, r.severity,
+                       r.area, r.address, r.description,
+                       r.status, r.created_at,
                        r.department_id, d.name, r.photo_path
                 FROM public.civic_reports AS r
                 LEFT JOIN public.departments AS d
@@ -815,18 +875,17 @@ def get_my_reports(
 
     except HTTPException:
         raise
-
     except psycopg.Error:
         raise HTTPException(
             status_code=500,
             detail="Could not retrieve your reports.",
         )
 
+
 # --------------------------------------------------
 # GET ONE REPORT - ADMIN ONLY
 # --------------------------------------------------
 
-@app.get("/api/reports/{report_id}")
 @app.get("/api/reports/{report_id}")
 def get_report_by_id(
     report_id: int,
@@ -836,10 +895,11 @@ def get_report_by_id(
         with get_db_connection() as connection:
             row = connection.execute(
                 """
-                SELECT r.id, r.user_id, r.category, r.severity,
-                       r.area, r.address, r.description, r.status,
-                       r.created_at, r.department_id, d.name,
-                       r.photo_path
+                SELECT r.id, r.user_id, r.category,
+                       r.severity, r.area, r.address,
+                       r.description, r.status,
+                       r.created_at, r.department_id,
+                       d.name, r.photo_path
                 FROM public.civic_reports AS r
                 LEFT JOIN public.departments AS d
                     ON d.id = r.department_id
@@ -875,13 +935,11 @@ def get_report_by_id(
 
     except HTTPException:
         raise
-
     except psycopg.Error:
         raise HTTPException(
             status_code=500,
             detail="Could not retrieve the requested civic report.",
         )
-
 # --------------------------------------------------
 # GET ONE CITIZEN-OWNED REPORT
 # --------------------------------------------------

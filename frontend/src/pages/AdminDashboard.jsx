@@ -12,6 +12,34 @@ function getPhotoUrl(photoUrl) {
     : `${API_URL}${photoUrl}`
 }
 
+function getSlaStatus(report, now) {
+  if (report.status?.trim().toLowerCase() === 'resolved') return 'Resolved'
+  if (!report.sla_deadline) return 'Not Set'
+  const deadline = Date.parse(report.sla_deadline)
+  if (!Number.isFinite(deadline)) return 'Not Set'
+  if (now > deadline) return 'Overdue'
+  if (now >= deadline - 12 * 60 * 60 * 1000) return 'Due Soon'
+  return 'On Track'
+}
+
+function SlaBadge({ status }) {
+  const colors = {
+    Overdue: ['#fee2e2', '#991b1b'],
+    'Due Soon': ['#fef3c7', '#92400e'],
+    'On Track': ['#dcfce7', '#166534'],
+    Resolved: ['#dbeafe', '#1e40af'],
+    'Not Set': ['#e5e7eb', '#374151'],
+  }
+  const [background, color] = colors[status] || colors['Not Set']
+  return <span style={{ background, color, padding: '5px 10px', borderRadius: 12, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>{status}</span>
+}
+
+function formatDeadline(value) {
+  return value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST'
+    : 'Not set'
+}
+
 function AdminDashboard() {
   const navigate = useNavigate()
 
@@ -31,6 +59,13 @@ function AdminDashboard() {
   const [statusFilter, setStatusFilter] = useState('All')
   const [severityFilter, setSeverityFilter] = useState('All')
   const [departmentFilter, setDepartmentFilter] = useState('All')
+  const [slaFilter, setSlaFilter] = useState('All')
+  const [now, setNow] = useState(Date.now)
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000)
+    return () => clearInterval(timer)
+  }, [])
 
   const [selectedReport, setSelectedReport] = useState(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
@@ -153,7 +188,7 @@ function AdminDashboard() {
         throw new Error(data.detail || 'Unable to load report details.')
       }
 
-      setSelectedReport(data.report)
+      setSelectedReport({ ...reports.find(r => r.id === reportId), ...data.report })
     } catch (err) {
       setDetailsError(err.message)
     } finally {
@@ -309,6 +344,9 @@ function AdminDashboard() {
     (report) => report.status?.toLowerCase() === 'resolved'
   ).length
 
+  const overdue = reports.filter(r => getSlaStatus(r, now) === 'Overdue').length
+  const dueSoon = reports.filter(r => getSlaStatus(r, now) === 'Due Soon').length
+
   // Department-wise report calculations
   const departmentStats = departments.map((department) => {
     const departmentReports = reports.filter(
@@ -361,7 +399,8 @@ function AdminDashboard() {
       matchesSearch &&
       matchesStatus &&
       matchesSeverity &&
-      matchesDepartment
+      matchesDepartment &&
+      (slaFilter === 'All' || getSlaStatus(report, now) === slaFilter)
     )
   })
 
@@ -464,6 +503,14 @@ function AdminDashboard() {
               <div className="admin-stat-card">
                 <h3>Resolved</h3>
                 <p>{resolved}</p>
+              </div>
+              <div className="admin-stat-card">
+                <h3>Overdue</h3>
+                <p style={{ color: '#dc2626' }}>{overdue}</p>
+              </div>
+              <div className="admin-stat-card">
+                <h3>Due Soon</h3>
+                <p style={{ color: '#d97706' }}>{dueSoon}</p>
               </div>
             </section>
           )}
@@ -619,6 +666,13 @@ function AdminDashboard() {
               </select>
             </div>
 
+            <div className="admin-report-filters">
+              <select className="admin-filter-select" aria-label="SLA status" value={slaFilter} onChange={e => setSlaFilter(e.target.value)}>
+                <option value="All">All SLA Statuses</option>
+                {['Overdue', 'Due Soon', 'On Track', 'Resolved', 'Not Set'].map(status => <option key={status}>{status}</option>)}
+              </select>
+            </div>
+
             {updateMessage && (
               <p className="admin-update-message">
                 {updateMessage}
@@ -640,6 +694,8 @@ function AdminDashboard() {
                       <th>Severity</th>
                       <th>Department</th>
                       <th>Status</th>
+                      <th>SLA Status</th>
+                      <th>SLA Deadline</th>
                       <th>Photo</th>
                       <th>Action</th>
                     </tr>
@@ -688,6 +744,8 @@ function AdminDashboard() {
                           </select>
                         </td>
 
+                        <td><SlaBadge status={getSlaStatus(report, now)} /></td>
+                        <td>{formatDeadline(report.sla_deadline)}</td>
                         <td>
                           {report.photo_url ? (
                             <img
@@ -784,6 +842,9 @@ function AdminDashboard() {
                 <strong>Department:</strong>{' '}
                 {selectedReport.department_name || 'Unassigned'}
               </p>
+
+              <p><strong>SLA Status:</strong> <SlaBadge status={getSlaStatus(selectedReport, now)} /></p>
+              <p><strong>SLA Deadline:</strong> {formatDeadline(selectedReport.sla_deadline)}</p>
 
               <div className="admin-department-assignment">
                 <label htmlFor="department-select">

@@ -304,8 +304,8 @@ function ReportIssue() {
   return (
     <div className={`app ${darkMode ? 'dark' : 'light'} report-page`}>
       <header className="navbar">
-        <Link className="brand" to="/" aria-label="NagarSeva home">
-          <span className="brand-icon">🌿</span>
+        <Link className="brand" to="/citizen/home" aria-label="NagarSeva home">
+          <span className="brand-icon">N</span>
           <span>
             <strong>NagarSeva</strong>
             <small>Bengaluru · Karnataka</small>
@@ -313,12 +313,13 @@ function ReportIssue() {
         </Link>
 
         <nav className="nav-links" aria-label="Main navigation">
-          <Link to="/">Home</Link>
+          <Link to="/citizen/home">Home</Link>
           <Link className="active" to="/report">
             Report Issue
           </Link>
           <Link to="/my-reports">My Reports</Link>
         </nav>
+      <Link className="login-button" to="/" onClick={()=>{for(const k of ['nagarSevaCitizenToken','nagarSevaCitizenUser']){localStorage.removeItem(k);sessionStorage.removeItem(k)}}}>Logout</Link>
       </header>
 
       <main className="report-main">

@@ -118,7 +118,7 @@ function TrackIssue() {
   return (
     <div className={`app ${darkMode ? 'dark' : 'light'} my-reports-page`}>
       <header className="navbar">
-        <Link className="brand" to="/" aria-label="NagarSeva home">
+        <Link className="brand" to="/citizen/home" aria-label="NagarSeva home">
           <span className="brand-icon">🏙️</span>
           <span>
             <strong>NagarSeva</strong>
@@ -127,13 +127,14 @@ function TrackIssue() {
         </Link>
 
         <nav className="nav-links" aria-label="Main navigation">
-          <Link to="/">Home</Link>
+          <Link to="/citizen/home">Home</Link>
           <Link to="/report">Report Issue</Link>
           <Link to="/my-reports">My Reports</Link>
           <Link className="active" to="/track-issue">
             Track Issue
           </Link>
         </nav>
+      <Link className="login-button" to="/" onClick={()=>{for(const k of ['nagarSevaCitizenToken','nagarSevaCitizenUser']){localStorage.removeItem(k);sessionStorage.removeItem(k)}}}>Logout</Link>
       </header>
 
       <main className="my-reports-main">

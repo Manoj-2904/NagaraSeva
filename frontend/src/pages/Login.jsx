@@ -67,7 +67,7 @@ function Login() {
         sessionStorage.removeItem('nagarSevaCitizenToken')
         sessionStorage.removeItem('nagarSevaCitizenUser')
 
-        navigate('/my-reports')
+        navigate('/citizen/home', { replace: true })
       }
     } catch (err) {
       setError(err.message || 'Unable to connect to the server.')
@@ -77,7 +77,7 @@ function Login() {
   }
 
   return (
-    <div className="login-page">
+    <div className={`login-page app ${localStorage.getItem('nagarSeva-theme') === 'dark' ? 'dark' : 'light'}`}>
       <div className="login-card">
         <div className="login-icon">
           {isAdminLogin ? '🏛️' : '👤'}

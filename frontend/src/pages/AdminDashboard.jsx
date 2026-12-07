@@ -54,6 +54,8 @@ function AdminDashboard() {
   const [updatingId, setUpdatingId] = useState(null)
   const [updateMessage, setUpdateMessage] = useState('')
   const [activePage, setActivePage] = useState('Overview')
+  const [collapsed, setCollapsed] = useState(false)
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('nagarSeva-theme') === 'dark')
 
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
@@ -61,6 +63,43 @@ function AdminDashboard() {
   const [departmentFilter, setDepartmentFilter] = useState('All')
   const [slaFilter, setSlaFilter] = useState('All')
   const [now, setNow] = useState(Date.now)
+  const [escalationReasons, setEscalationReasons] = useState({})
+  const [escalatingId, setEscalatingId] = useState(null)
+  const [escalationMessage, setEscalationMessage] = useState('')
+
+  const handleEscalate = async (report) => {
+    const reason = (escalationReasons[report.id] || '').trim()
+    if (reason.length < 5 || reason.length > 500) {
+      setEscalationMessage('Enter a reason between 5 and 500 characters.')
+      return
+    }
+    const token = localStorage.getItem('nagarSevaAdminToken')
+    if (!token) { navigate('/admin/login', { replace: true }); return }
+    setEscalatingId(report.id)
+    setEscalationMessage('')
+    try {
+      const response = await fetch(`${API_URL}/api/admin/reports/${report.id}/escalate`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level: Number(report.escalation_level || 0) + 1, reason })
+      })
+      const data = await response.json()
+      if (response.status === 401) {
+        localStorage.removeItem('nagarSevaAdminToken')
+        navigate('/admin/login', { replace: true })
+        return
+      }
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Escalation failed.')
+      setReports(previous => previous.map(r => r.id === report.id ? { ...r, ...data.report } : r))
+      setSelectedReport(previous => previous?.id === report.id ? { ...previous, ...data.report } : previous)
+      setEscalationReasons(previous => ({ ...previous, [report.id]: '' }))
+      setEscalationMessage(`Report #${report.id} escalated successfully.`)
+    } catch (err) {
+      setEscalationMessage(err.message)
+    } finally {
+      setEscalatingId(null)
+    }
+  }
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000)
@@ -149,7 +188,7 @@ function AdminDashboard() {
 
   const handleLogout = () => {
     localStorage.removeItem('nagarSevaAdminToken')
-    navigate('/admin/login', { replace: true })
+    navigate('/', { replace: true })
   }
 
   const handleViewDetails = async (reportId) => {
@@ -422,7 +461,7 @@ function AdminDashboard() {
   }
 
   return (
-    <div className="admin-dashboard">
+    <div className={`admin-dashboard ${collapsed ? 'ns-collapsed' : ''} ${darkMode ? 'ns-admin-dark' : ''}`}>
       <aside className="admin-sidebar">
         <div className="admin-sidebar-brand">
           <h2>NagarSeva</h2>
@@ -442,6 +481,9 @@ function AdminDashboard() {
             onClick={() => setActivePage('All Reports')}
           >
             All Reports
+          </button>
+          <button className={activePage === 'Escalations' ? 'active' : ''} onClick={() => setActivePage('Escalations')}>
+            Escalations
           </button>
         </nav>
 
@@ -463,6 +505,8 @@ function AdminDashboard() {
           </div>
 
           <div className="admin-header-right">
+            <button className="ns-control" aria-label="Toggle sidebar" aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}>☰</button>
+            <button className="ns-control" aria-label="Toggle theme" onClick={() => { localStorage.setItem('nagarSeva-theme', darkMode ? 'light' : 'dark'); setDarkMode(v => !v) }}>{darkMode ? '☀' : '☾'}</button>
             <span>Welcome, {admin?.username || 'Admin'}</span>
             <div className="admin-header-avatar">
               {(admin?.username || 'A').charAt(0).toUpperCase()}
@@ -475,7 +519,7 @@ function AdminDashboard() {
             <h2>
               {activePage === 'Overview'
                 ? 'Dashboard Overview'
-                : 'All Civic Reports'}
+                : activePage === 'Escalations' ? 'Escalation Management' : 'All Civic Reports'}
             </h2>
             <p>
               Monitor and manage citizen-reported issues across
@@ -515,6 +559,10 @@ function AdminDashboard() {
             </section>
           )}
 
+          {activePage === 'Overview' && <section className="ns-analytics">
+            <article className="admin-reports"><h2>Resolution performance</h2><div className="ns-ring" style={{ '--rate': `${reports.length ? resolved / reports.length * 100 : 0}%` }}><div><strong>{reports.length ? Math.round(resolved / reports.length * 100) : 0}%</strong><small>Resolved</small></div></div><p>{resolved} of {reports.length} reports resolved</p></article>
+            <article className="admin-reports"><h2>Report status breakdown</h2>{[['Pending',pending,'#d99428'],['In progress',inProgress,'#4284c7'],['Resolved',resolved,'#22a06b']].map(([label,value,color]) => <div className="ns-bar-row" key={label}><div><span>{label}</span><strong>{value}</strong></div><div className="ns-bar-track"><span style={{width: `${reports.length ? value / reports.length * 100 : 0}%`,background:color}}/></div></div>)}</article>
+          </section>}
           {/* Department Overview */}
           {activePage === 'Overview' && (
             <section
@@ -607,6 +655,52 @@ function AdminDashboard() {
             </section>
           )}
 
+          {activePage === 'Escalations' && (
+            <>
+              <section className="admin-stats">
+                {[1, 2, 3].map(level => (
+                  <div className="admin-stat-card" key={level}>
+                    <h3>Level {level} — Active</h3>
+                    <p style={{ color: ['#d97706', '#ea580c', '#dc2626'][level - 1] }}>
+                      {reports.filter(r => Number(r.escalation_level) === level && getSlaStatus(r, now) !== 'Resolved').length}
+                    </p>
+                  </div>
+                ))}
+              </section>
+              <section className="admin-reports">
+                <h2>Overdue complaints and latest escalations</h2>
+                <p>Escalate unresolved overdue reports one level at a time. Citizens receive an in-app notification.</p>
+                {escalationMessage && <p role="status">{escalationMessage}</p>}
+                {reports.filter(r => getSlaStatus(r, now) === 'Overdue' || Number(r.escalation_level) > 0).length === 0 && <p>No eligible or escalated reports.</p>}
+                <div style={{ display: 'grid', gap: 16, marginTop: 18 }}>
+                  {reports.filter(r => getSlaStatus(r, now) === 'Overdue' || Number(r.escalation_level) > 0)
+                    .sort((a, b) => Number(b.escalation_level || 0) - Number(a.escalation_level || 0))
+                    .map(report => {
+                      const level = Number(report.escalation_level || 0)
+                      const eligible = getSlaStatus(report, now) === 'Overdue' && level < 3
+                      return (
+                        <article className="ns-escalation-card" key={report.id} style={{ border: '1px solid var(--border-color, #d9e2dc)', borderRadius: 14, padding: 18 }}>
+                          <h3>#{report.id} — {report.category} <SlaBadge status={getSlaStatus(report, now)} /></h3>
+                          <p>{report.area} · {report.department_name || 'Unassigned'} · {report.severity}</p>
+                          <p><strong>Escalation:</strong> {level ? `Level ${level}` : 'Not escalated'}</p>
+                          <p><strong>SLA deadline:</strong> {formatDeadline(report.sla_deadline)}</p>
+                          {level > 0 && <p>Latest reason: {report.escalation_reason} · {formatDeadline(report.escalated_at)}</p>}
+                          {eligible && (
+                            <div style={{ display: 'grid', gap: 10, marginBottom: 12 }}>
+                              <textarea className="admin-search-input" aria-label={`Escalation reason for report ${report.id}`} placeholder="Enter escalation reason (5–500 characters)" maxLength={500} rows={3} value={escalationReasons[report.id] || ''} onChange={e => setEscalationReasons(previous => ({ ...previous, [report.id]: e.target.value }))} />
+                              <button className="admin-view-button" disabled={escalatingId !== null} onClick={() => handleEscalate(report)}>{escalatingId === report.id ? 'Escalating...' : `Escalate to Level ${level + 1}`}</button>
+                            </div>
+                          )}
+                          {!eligible && <p>{getSlaStatus(report, now) === 'Resolved' ? 'Resolved — escalation closed' : level === 3 ? 'Maximum escalation level reached' : 'Not currently eligible'}</p>}
+                          <button className="admin-view-button" onClick={() => handleViewDetails(report.id)}>View Details</button>
+                        </article>
+                      )
+                    })}
+                </div>
+              </section>
+            </>
+          )}
+          {activePage !== 'Escalations' && (
           <section className="admin-reports">
             <h2>
               {activePage === 'Overview'
@@ -775,6 +869,7 @@ function AdminDashboard() {
               </div>
             )}
           </section>
+          )}
         </main>
       </div>
 
@@ -846,6 +941,8 @@ function AdminDashboard() {
               <p><strong>SLA Status:</strong> <SlaBadge status={getSlaStatus(selectedReport, now)} /></p>
               <p><strong>SLA Deadline:</strong> {formatDeadline(selectedReport.sla_deadline)}</p>
 
+              <p><strong>Escalation:</strong> {selectedReport.escalation_level ? `Level ${selectedReport.escalation_level}` : 'Not escalated'}</p>
+              {selectedReport.escalation_level > 0 && <p><strong>Latest reason:</strong> {selectedReport.escalation_reason} — {formatDeadline(selectedReport.escalated_at)}</p>}
               <div className="admin-department-assignment">
                 <label htmlFor="department-select">
                   Assign Department

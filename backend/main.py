@@ -159,6 +159,7 @@ def create_access_token(username: str):
 
     payload = {
         "sub": username,
+        "role": "admin",
         "exp": expires_at,
     }
 
@@ -208,7 +209,7 @@ def get_current_admin(
 
         username = payload.get("sub")
 
-        if username != ADMIN_USERNAME:
+        if username != ADMIN_USERNAME or payload.get("role") != "admin":
             raise credentials_error
 
         return username
@@ -750,7 +751,8 @@ def get_reports(
                             THEN 'Due Soon'
 
                         ELSE 'On Track'
-                    END AS sla_status
+                    END AS sla_status,
+                    r.escalation_level, r.escalation_reason, r.escalated_at
 
                 FROM public.civic_reports AS r
 
@@ -796,6 +798,9 @@ def get_reports(
 
                     "sla_status": sla_status,
                     "is_overdue": sla_status == "Overdue",
+                    "escalation_level": row[14],
+                    "escalation_reason": row[15],
+                    "escalated_at": row[16].isoformat() if row[16] else None,
                 }
 
                 reports.append(report_data)
@@ -899,7 +904,8 @@ def get_report_by_id(
                        r.severity, r.area, r.address,
                        r.description, r.status,
                        r.created_at, r.department_id,
-                       d.name, r.photo_path
+                       d.name, r.photo_path, r.sla_deadline,
+                       r.escalation_level, r.escalation_reason, r.escalated_at
                 FROM public.civic_reports AS r
                 LEFT JOIN public.departments AS d
                     ON d.id = r.department_id
@@ -927,6 +933,10 @@ def get_report_by_id(
                 "created_at": row[8].isoformat(),
                 "department_id": row[9],
                 "department_name": row[10],
+                "sla_deadline": row[12].isoformat() if row[12] else None,
+                "escalation_level": row[13],
+                "escalation_reason": row[14],
+                "escalated_at": row[15].isoformat() if row[15] else None,
                 "photo_url": (
                     f"/uploads/{row[11]}" if row[11] else None
                 ),
@@ -1309,3 +1319,69 @@ def get_citizen_report_history(
             status_code=500,
             detail="Could not retrieve report status history.",
         )
+
+
+# --------------------------------------------------
+# ESCALATION MANAGEMENT - ADMIN ONLY
+# --------------------------------------------------
+
+class EscalationRequest(BaseModel):
+    level: int = Field(ge=1, le=3, strict=True)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@app.get("/api/admin/escalations")
+def get_escalations(current_admin: str = Depends(get_current_admin)):
+    reports = get_reports(current_admin)["reports"]
+    escalated = [r for r in reports if r["escalation_level"] > 0]
+    eligible = [r for r in reports if r["is_overdue"] and r["escalation_level"] < 3]
+    escalated.sort(key=lambda r: (r["escalation_level"], r["escalated_at"] or ""), reverse=True)
+    return {"total": len(escalated), "reports": escalated,
+            "eligible_count": len(eligible), "eligible_reports": eligible}
+
+
+@app.patch("/api/admin/reports/{report_id}/escalate")
+def escalate_report(report_id: int, payload: EscalationRequest,
+                    current_admin: str = Depends(get_current_admin)):
+    reason = payload.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="Enter a reason of at least 5 characters.")
+    try:
+        with get_db_connection() as connection:
+            report = connection.execute(
+                """
+                SELECT user_id, status, escalation_level,
+                       sla_deadline < CURRENT_TIMESTAMP
+                FROM public.civic_reports WHERE id = %s FOR UPDATE
+                """, (report_id,)
+            ).fetchone()
+            if report is None:
+                raise HTTPException(status_code=404, detail="Civic report not found.")
+            if report[1].strip().lower() == "resolved" or not report[3]:
+                raise HTTPException(status_code=409, detail="Only unresolved overdue reports can be escalated.")
+            if payload.level != report[2] + 1:
+                raise HTTPException(status_code=409, detail="Escalation must increase by exactly one level, up to level 3.")
+            row = connection.execute(
+                """
+                UPDATE public.civic_reports
+                SET escalation_level = %s, escalation_reason = %s,
+                    escalated_at = CURRENT_TIMESTAMP
+                WHERE id = %s
+                RETURNING id, escalation_level, escalation_reason, escalated_at
+                """, (payload.level, reason, report_id)
+            ).fetchone()
+            if report[0] is not None:
+                connection.execute(
+                    """
+                    INSERT INTO public.notifications (user_id, report_id, title, message)
+                    VALUES (%s, %s, %s, %s)
+                    """, (report[0], report_id, "Report Escalated",
+                          f"Your report #{report_id} has been escalated to level {payload.level} for further attention.")
+                )
+        return {"message": "Report escalated successfully.", "report": {
+            "id": row[0], "escalation_level": row[1],
+            "escalation_reason": row[2], "escalated_at": row[3].isoformat()}}
+    except HTTPException:
+        raise
+    except psycopg.Error:
+        raise HTTPException(status_code=500, detail="Could not escalate report.")

@@ -77,7 +77,7 @@ function Register() {
   }
 
   return (
-    <div className="login-page">
+    <div className={`login-page app ${localStorage.getItem('nagarSeva-theme') === 'dark' ? 'dark' : 'light'}`}>
       <div className="login-card">
         <div className="login-icon">👤</div>
 
